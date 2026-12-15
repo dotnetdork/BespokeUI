@@ -1,8 +1,8 @@
 # Installing BespokeUI
 
 BespokeUI is a custom launcher for Glasshouse, so the TV needs root and Glasshouse first.
-After that it's a zip file you upload from Glasshouse's dashboard. Plan on about half an
-hour if the TV isn't rooted yet, and a few minutes if it is.
+After that you install it from Glasshouse's dashboard. Plan on about half an hour if the TV
+isn't rooted yet, and a few minutes if it is.
 
 ## 1. Root the TV
 
@@ -18,6 +18,19 @@ away.
 Follow Glasshouse's [installation guide](https://rorygallagher2024.github.io/glasshouse/install/).
 When it's running, its dashboard opens at `http://<your TV's IP>:8080/` in a browser on the
 same network.
+
+### The quick way
+
+In Glasshouse's dashboard, open the Home tab, then Community, and install BespokeUI from the
+list. If it isn't listed, install it from a link instead: give it
+`https://github.com/dotnetdork/BespokeUI`, the repository's own link rather than the zip's, so
+its card reads BespokeUI. Installing from a link needs **Install app from a URL or file**
+switched on, on the Apps tab. Then choose BespokeUI under Home, Launchers, and press Home on
+the remote.
+
+This way it starts with Glasshouse's weather, plain backgrounds and no Nest or Pi-hole
+widgets. For your own pictures, settings and widgets, build it yourself instead (steps 3
+to 5).
 
 ## 3. Get BespokeUI and add your settings
 
