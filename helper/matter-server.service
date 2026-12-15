@@ -1,0 +1,31 @@
+# Matter server (matter.js) on the Pi-hole box: lets the helper read the Nest over the home
+# network, with no cloud. Only programs on the Pi itself can reach it (127.0.0.1:5580).
+# Install: see docs/HELPER.md. The Nest lists this link under the name BespokeUI.
+[Unit]
+Description=Matter server (matter.js) for the BespokeUI helper
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=matter-server
+Group=matter-server
+WorkingDirectory=/opt/matter-server
+ExecStart=/opt/matter-server/node_modules/.bin/matter-server --storage-path /var/lib/matter-server --listen-address 127.0.0.1 --primary-interface eth0 --disable-dashboard --log-level warning --default-fabric-label BespokeUI
+# The Pi has little memory and Pi-hole comes first. This keeps the server's own memory
+# from growing past 128 MB (it settles near 120 MB in all).
+Environment=NODE_OPTIONS=--max-old-space-size=128
+Restart=on-failure
+RestartSec=30
+# Past these, systemd slows it, then stops it. Raspberry Pi kernels leave memory limits
+# off unless cgroup_enable=memory is on the kernel command line, so for now only the
+# limit above holds.
+MemoryHigh=150M
+MemoryMax=200M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/matter-server
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

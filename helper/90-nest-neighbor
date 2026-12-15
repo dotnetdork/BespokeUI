@@ -1,0 +1,14 @@
+#!/bin/sh
+# NetworkManager runs this whenever a network port changes (dispatcher.d).
+# Some routers don't pass the Pi's IPv6 "who has this address?" questions over to the
+# Wi-Fi side, so the Pi can't reach the Nest over Matter. Once eth0 is up, this tells
+# the Pi the Nest's hardware address outright, and the Nest's local IPv6 address made
+# from it. Put your Nest's MAC address here (Google Home app: the thermostat's settings,
+# Technical info), or leave this file out if the Pi can already reach the Nest.
+NEST_MAC=aa:bb:cc:dd:ee:ff
+[ "$1" = eth0 ] && [ "$2" = up ] || exit 0
+[ "$NEST_MAC" = aa:bb:cc:dd:ee:ff ] && { echo "90-nest-neighbor: set NEST_MAC first" >&2; exit 0; }
+# fe80:: + the MAC with its 7th bit flipped and ff:fe in the middle (EUI-64).
+set -- $(echo "$NEST_MAC" | tr ':' ' ')
+LL=$(printf 'fe80::%x:%x:%x:%x' $(( (0x$1 ^ 2) * 256 + 0x$2 )) $(( 0x$3 * 256 + 255 )) $(( 254 * 256 + 0x$4 )) $(( 0x$5 * 256 + 0x$6 )))
+exec ip -6 neigh replace "$LL" lladdr "$NEST_MAC" dev eth0 nud permanent

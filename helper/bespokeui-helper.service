@@ -1,0 +1,23 @@
+# BespokeUI helper: Pi-hole and Nest numbers for the TV launcher, on port 8099.
+# Install: see docs/HELPER.md.
+[Unit]
+Description=BespokeUI helper (numbers for the TV launcher's widgets)
+After=network-online.target pihole-FTL.service
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 -I /opt/bespokeui-helper/bespokeui-helper.py
+# The Pi-hole app password, handed over without the helper being able to read /etc.
+LoadCredential=pihole-password:/etc/bespokeui-helper/pihole-password
+DynamicUser=yes
+Restart=on-failure
+RestartSec=15
+MemoryMax=48M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+
+[Install]
+WantedBy=multi-user.target

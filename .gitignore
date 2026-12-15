@@ -1,0 +1,14 @@
+dist/
+preview*.html
+dev/snapshot/
+__pycache__/
+!dev/preview.html
+
+# Impeccable's own working files
+.impeccable/
+
+# Personal and private: your own settings, notes for Claude, and pictures not ours to share
+launcher/config.js
+launcher/themes/superheroes/
+CLAUDE.md
+PRODUCT.md

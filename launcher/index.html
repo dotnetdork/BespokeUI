@@ -1,0 +1,2814 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>BespokeUI</title>
+<!--
+  BespokeUI: a Glasshouse custom launcher, started from Glasshouse's
+  Example launcher (MIT). Big clock and weather at the top left; below it,
+  rows that scroll on their own (Inputs, Apps, System) over a
+  background from a theme pack (themes/) under a dark veil.
+  Left/Right and the Magic Remote's wheel move along a row, Up/Down between
+  rows, OK opens, Back returns to the first input. Down from the last row
+  reaches the gear (Settings: arrange, show and hide, sort; background theme,
+  how often it changes, its motion; reset).
+  The pointer chooses without moving the rows. Rows glide toward where they
+  should be, frame by frame, so quick presses only lengthen the glide.
+  ES5 and Chromium 38 CSS only (webOS 3). Your own settings (weather location, the Pi
+  helper's address, default devices) go in config.js; edit DEVICE_GROUPS and SYSTEM
+  below, and add theme packs as themes/<id>/theme.js (named in config.js); which apps show, and their order, follow the
+  dashboard's Home tab.
+  Weather: Open-Meteo (open-meteo.com, CC BY 4.0), with Glasshouse's own
+  reading if Open-Meteo can't be reached.
+  Jost and Figtree fonts: SIL Open Font License (fonts/OFL-Jost.txt,
+  fonts/OFL-Figtree.txt). Device logos: Simple Icons (CC0); Phosphor Icons
+  (MIT, logos/LICENSE-phosphor.txt); the pictures in logos/ and the rules that
+  guess a device from its name, from Lightkeeper (github.com/chiotas/lightkeeper,
+  MIT), whose pictures are Wikimedia Commons public-domain renders. Logos are
+  trademarks of their owners, shown to name the device.
+-->
+<style>
+@font-face { font-family: Jost; src: url(fonts/jost-300.woff2) format('woff2'); font-weight: 300; }
+@font-face { font-family: Jost; src: url(fonts/jost-500.woff2) format('woff2'); font-weight: 500; }
+@font-face { font-family: Figtree; src: url(fonts/figtree-400.woff) format('woff'); font-weight: 400; }
+@font-face { font-family: Figtree; src: url(fonts/figtree-500.woff) format('woff'); font-weight: 500; }
+@font-face { font-family: Figtree; src: url(fonts/figtree-700.woff) format('woff'); font-weight: 700; }
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #000; }
+/* Jost for the clock and temperature; Figtree, sturdier when small, for the rest. */
+body { font-family: Figtree, sans-serif; color: #f4f1ec; text-shadow: 0 0.2vh 2.2vh rgba(0,0,0,.5); }
+
+@-webkit-keyframes rise { from { opacity: 0; -webkit-transform: translate3d(0,2.4vh,0); } to { opacity: 1; -webkit-transform: translate3d(0,0,0); } }
+@keyframes rise { from { opacity: 0; transform: translate3d(0,2.4vh,0); } to { opacity: 1; transform: translate3d(0,0,0); } }
+@-webkit-keyframes press { 0% { -webkit-transform: scale(1.1); } 40% { -webkit-transform: scale(.94); } 100% { -webkit-transform: scale(1.1); } }
+@keyframes press { 0% { transform: scale(1.1); } 40% { transform: scale(.94); } 100% { transform: scale(1.1); } }
+
+/* The background: two layers (div), the new picture coming in over the old, and a flash (b),
+   stacked only inside #bg (z-index 0), under everything else.
+   Each layer's picture (i) can drift, a slow zoom and pan; it runs only while the screen
+   is idle (.run) and holds still otherwise. */
+#bg { position: absolute; z-index: 0; top: 0; right: 0; bottom: 0; left: 0; overflow: hidden; background: #000; }
+#bg div, #bg i, #bg b { position: absolute; top: 0; right: 0; bottom: 0; left: 0; }
+#bg div { opacity: 0; }
+#bg i { background: center center no-repeat; background-size: cover; }
+#bg b { z-index: 3; background: #fff; opacity: 0; }
+@-webkit-keyframes driftA { from { -webkit-transform: scale(1) translate3d(0,0,0); } to { -webkit-transform: scale(1.07) translate3d(-1.6%,-.8%,0); } }
+@keyframes driftA { from { transform: scale(1) translate3d(0,0,0); } to { transform: scale(1.07) translate3d(-1.6%,-.8%,0); } }
+@-webkit-keyframes driftB { from { -webkit-transform: scale(1.07) translate3d(1.6%,-.6%,0); } to { -webkit-transform: scale(1) translate3d(0,0,0); } }
+@keyframes driftB { from { transform: scale(1.07) translate3d(1.6%,-.6%,0); } to { transform: scale(1) translate3d(0,0,0); } }
+#bg.drift i.a { -webkit-animation: driftA 28s ease-in-out infinite alternate; animation: driftA 28s ease-in-out infinite alternate; }
+#bg.drift i.b { -webkit-animation: driftB 28s ease-in-out infinite alternate; animation: driftB 28s ease-in-out infinite alternate; }
+#bg.drift.slow i { -webkit-animation-duration: 40s; animation-duration: 40s; }
+#bg.drift.fast i { -webkit-animation-duration: 18s; animation-duration: 18s; }
+/* After the shorthand above, which would otherwise set it running. */
+#bg.drift i.a, #bg.drift i.b { -webkit-animation-play-state: paused; animation-play-state: paused; }
+#bg.drift.run i.a, #bg.drift.run i.b { -webkit-animation-play-state: running; animation-play-state: running; }
+#veil { position: absolute; top: 0; right: 0; bottom: 0; left: 0; opacity: .8;
+  background:
+    -webkit-radial-gradient(0 0, 57vw 57vh, rgba(18,13,8,.92) 0, rgba(18,13,8,0) 100%),
+    -webkit-radial-gradient(100% 0, 36vw 38vh, rgba(18,13,8,.8) 0, rgba(18,13,8,0) 100%),
+    -webkit-linear-gradient(bottom, rgba(18,13,8,1) 0, rgba(18,13,8,.75) 45%, rgba(18,13,8,0) 75%);
+  background:
+    radial-gradient(57vw 57vh at 0 0, rgba(18,13,8,.92) 0, rgba(18,13,8,0) 100%),
+    radial-gradient(36vw 38vh at 100% 0, rgba(18,13,8,.8) 0, rgba(18,13,8,0) 100%),
+    linear-gradient(to top, rgba(18,13,8,1) 0, rgba(18,13,8,.75) 45%, rgba(18,13,8,0) 75%); }
+header { position: absolute; left: 5.83vw; top: 6.3vh; -webkit-animation: rise .9s cubic-bezier(.2,.7,.2,1) both; animation: rise .9s cubic-bezier(.2,.7,.2,1) both; }
+#clock { font-family: Jost, sans-serif; font-size: 18.5vh; font-weight: 500; line-height: 1; letter-spacing: -.02em; -webkit-transform-origin: 0 0; transform-origin: 0 0;
+  -webkit-transition: -webkit-transform .6s cubic-bezier(.2,.7,.2,1); transition: transform .6s cubic-bezier(.2,.7,.2,1); }
+/* Held a little small so, at full size, it stays clear of the first row. While choosing
+   it steps back further; it grows again when the rows fade. */
+#clock { -webkit-transform: scale(.88); transform: scale(.88); }
+body.choosing #clock { -webkit-transform: scale(.72); transform: scale(.72); }
+#clock small { font-size: 6.3vh; font-weight: 300; letter-spacing: .02em; margin-left: 1.7vh; }
+/* Top right, its top and bottom level with the clock's digits; it steps back with the clock. */
+#weather { position: absolute; top: 6.3vh; right: 6.45vw; padding-top: 1.5vh; text-align: right; opacity: 0; white-space: nowrap;
+  -webkit-transform-origin: 100% 0; transform-origin: 100% 0;
+  -webkit-transition: opacity .6s, -webkit-transform .6s cubic-bezier(.2,.7,.2,1); transition: opacity .6s, transform .6s cubic-bezier(.2,.7,.2,1);
+  text-shadow: 0 .3vh 1.4vh rgba(0,0,0,.85), 0 0 4.2vh rgba(0,0,0,.6); }
+#weather.on { opacity: 1; }
+#weather { -webkit-transform: scale(.88); transform: scale(.88); }
+body.choosing #weather { -webkit-transform: scale(.72); transform: scale(.72); }
+/* With Settings open it moves left of the panel (70vh wide), so it stays in view. */
+body.paneled #weather { -webkit-transform: translate3d(-70vh,0,0) scale(.72); transform: translate3d(-70vh,0,0) scale(.72); }
+#weather .ico { display: inline-block; vertical-align: middle; width: 9.9vh; height: 9.9vh; margin-right: 1.7vh; }
+#weather .ico svg { display: block; width: 9.9vh; height: 9.9vh; -webkit-filter: drop-shadow(0 .3vh 1.2vh rgba(0,0,0,.8)); filter: drop-shadow(0 .3vh 1.2vh rgba(0,0,0,.8)); }
+#weather .temp { font-family: Jost, sans-serif; display: inline-block; vertical-align: middle; font-size: 8.7vh; font-weight: 500; line-height: 1; }
+#weather .temp .unit { font-weight: 300; margin-left: .1em; }
+#weather .sub { margin-top: .6vh; font-size: 3.9vh; font-weight: 300; line-height: 1.2; opacity: .9; }
+#weather .sub .lo { opacity: .65; }
+#weather .sub svg { display: inline-block; vertical-align: -.4vh; width: 3.1vh; height: 3.1vh; margin: 0 .5vh 0 2.2vh; }
+/* Bottom left, level with the gear and as tall: the Nest, then Pi-hole. Each starts with
+   a bare icon (no disc, so only the gear looks pressable), then text that runs from the
+   gear's top to its bottom. One that can't be read is left out, and the next moves into
+   its place. While Settings are open it shrinks toward its left edge, so the panel doesn't
+   cover it, its middle staying level with the gear beside the panel; it fades while arranging, when the keys' line takes its place. */
+#corner { position: absolute; left: 5.83vw; bottom: 7.69vh; height: 7vh; white-space: nowrap;
+  -webkit-transform-origin: 0 50%; transform-origin: 0 50%;
+  -webkit-transition: -webkit-transform .6s cubic-bezier(.2,.7,.2,1), opacity .2s; transition: transform .6s cubic-bezier(.2,.7,.2,1), opacity .2s; }
+body.paneled #corner { -webkit-transform: scale(.72); transform: scale(.72); }
+body.arranging #corner { opacity: 0; }
+/* Each rises in the way the clock, rows and gear do; the second a beat after the first. */
+.wid { display: none; height: 7vh; margin-right: 6vh; vertical-align: top; }
+.wid.on { display: inline-block; -webkit-animation: rise .8s cubic-bezier(.2,.7,.2,1) backwards; animation: rise .8s cubic-bezier(.2,.7,.2,1) backwards; }
+.wid.on ~ .wid.on { -webkit-animation-delay: .12s; animation-delay: .12s; }
+.wid .badge, .wid .big, .wid .side { position: relative; display: inline-block; vertical-align: top; height: 7vh; }
+.wid .badge { width: 4.6vh; }
+.wid .badge svg { position: absolute; left: 0; top: 1.2vh; width: 4.6vh; height: 4.6vh; }
+/* Heating and cooling: Nest's own orange and blue, on the icon and its line. */
+.wid .badge.heat svg, .wid .badge.cool svg { stroke-width: 2; }
+.wid .badge.heat svg { stroke: #ffa25c; }
+.wid .badge.cool svg { stroke: #7fbcff; }
+/* The Google Home icon is a solid shape: as tall as the row's text, like the Pi-hole icon.
+   (The heating and cooling line icons keep the usual size.) */
+#indoor .badge.home { width: 5.4vh; }
+#indoor .badge.home svg { top: .8vh; width: 5.4vh; height: 5.4vh; }
+/* Steady width, so the Pi-hole beside it doesn't shift as the Nest starts and stops or the
+   temperature changes: the flame and snowflake sit in the house icon's slot, and the
+   digits are all one width. */
+#indoor .badge { width: 5.4vh; }
+#indoor .big b, #indoor .side { -webkit-font-feature-settings: 'tnum'; font-feature-settings: 'tnum'; }
+/* The text keeps one width (its longest line, "Set to 64°/70°" or "Thermostat off"), so the
+   divider and the Pi-hole never move when the mode changes. */
+#indoor .side { min-width: 18.9vh; }
+/* A solid flame and a heavier snowflake, so they weigh as much as the solid house icon. */
+#indoor .badge.heat svg { left: 0; top: .8vh; width: 5.4vh; height: 5.4vh; fill: #ffa25c; stroke: #ffa25c; stroke-width: 1; }
+#indoor .badge.cool svg { left: .4vh; stroke-width: 2.6; }
+/* The running line ("Heating" / "Cooling") at full strength, in the icon's colours. */
+.wid .side .top.heat { color: #ffc49a; opacity: 1; }
+.wid .side .top.cool { color: #b4d8ff; opacity: 1; }
+/* An error code (see docs/TROUBLESHOOTING.md), in the Pi-hole's warning colour. */
+.wid .side .top.warn { color: #ff9a76; opacity: 1; }
+.wid .big { margin-left: 2.2vh; }
+.wid .big b { position: relative; top: -.6vh; font-family: Jost, sans-serif; font-size: 8.3vh; line-height: 8.4vh; font-weight: 500; }
+.wid .side { margin-left: 1.8vh; font-size: 2.8vh; line-height: 2.8vh; }
+.wid .side span { display: block; }
+.wid .side .top { position: relative; top: .13vh; opacity: .72; }
+.wid .side .bot { margin-top: 1.3vh; }
+/* Only one line (no target to show): centred on the gear, at full strength. */
+.wid .side.one .top { top: 2.1vh; opacity: 1; }
+/* Read more than 10 minutes ago: dimmed, so old numbers don't pass for live ones; no
+   answer for 30 minutes: dimmer, saying so. */
+.wid.on.stale { opacity: .55; }
+.wid.on.gone { opacity: .45; }
+.wid .side em { font-style: normal; margin-left: 1vh; }
+.wid .side svg { display: inline-block; vertical-align: -.35vh; width: 2.5vh; height: 2.5vh; margin-right: .4vh; }
+/* Pi-hole: a row of stats, each a small label over its number. A hairline sets it
+   apart from the Nest when both show. */
+#indoor.on { margin-right: 5vh; }
+#indoor.on + #pihole { padding-left: 5vh; border-left: .15vh solid rgba(244,241,236,.22); }
+#pihole .badge { margin-right: 2.2vh; }
+/* The Pi-hole icon is tall and narrow: drawn cropped to its own shape and as tall as the
+   row's text, so it carries the same weight as the Nest dial beside it. */
+#pihole .badge svg { top: .5vh; height: 6vh; }
+#pihole .st { display: inline-block; vertical-align: top; height: 7vh; min-width: 11vh; margin-right: 4vh; }
+#pihole .st:last-child { margin-right: 0; }
+#pihole .st i, #pihole .st b { display: block; white-space: nowrap; }
+#pihole .st i { position: relative; top: .1vh; font-style: normal; font-size: 2.3vh; line-height: 2.3vh; font-weight: 500; letter-spacing: .12em; opacity: .75; }
+#pihole .st b { position: relative; top: .8vh; font-family: Jost, sans-serif; font-size: 4vh; line-height: 4vh; font-weight: 500; }
+/* Blocking turned off on the Pi-hole, the one state worth acting on: coral, with the
+   logo struck through. */
+#pihole .st.warn { color: #ff9a76; }
+#pihole .st.warn i { opacity: 1; }
+/* A reading that changed: its new value comes up from a little dim, slowly enough to be
+   felt more than seen. No 'to', so each part settles back to its own opacity. */
+@-webkit-keyframes tick { from { opacity: .5; } }
+@keyframes tick { from { opacity: .5; } }
+.wid .tick { -webkit-animation: tick 1.4s cubic-bezier(.2,.7,.2,1); animation: tick 1.4s cubic-bezier(.2,.7,.2,1); }
+/* The rows: a window under the clock holding a column that glides up and down. */
+#rows { position: absolute; left: 0; right: 0; top: 23.5vh; bottom: 0; overflow: hidden; }
+/* Each row's tiles fade out at both sides: on the left up to the clock's edge, along an eased
+   curve (smoothstep cubed) so tiles past it feather away with no visible edge; on the right over
+   the last stretch, so a row that runs on melts away. The chosen tile's name sits outside the
+   fade, so it always reads in full. Keep CLEAR_L in the script in step. */
+.track { position: absolute; left: 0; right: 0; top: 0; bottom: 0;
+  -webkit-mask-image: -webkit-linear-gradient(left, rgba(0,0,0,0) 0, rgba(0,0,0,0) 0.97vw,
+    rgba(0,0,0,.004) 1.45vw, rgba(0,0,0,.017) 1.93vw, rgba(0,0,0,.053) 2.42vw, rgba(0,0,0,.125) 2.9vw,
+    rgba(0,0,0,.243) 3.38vw, rgba(0,0,0,.406) 3.87vw, rgba(0,0,0,.601) 4.35vw, rgba(0,0,0,.794) 4.83vw,
+    rgba(0,0,0,.942) 5.32vw, #000 5.8vw, #000 88vw, rgba(0,0,0,0) 100%); }
+.labs { position: absolute; left: 5.83vw; top: 4.4vh; height: 0; }
+#column { position: absolute; left: 0; right: 0; top: 0; }
+.row { position: relative; height: 21vh; overflow: hidden; -webkit-transition: opacity .26s; transition: opacity .26s;
+  -webkit-animation: rise .8s cubic-bezier(.2,.7,.2,1) both; animation: rise .8s cubic-bezier(.2,.7,.2,1) both; }
+.row.gone { opacity: 0; }
+.row h2 { position: absolute; left: 5.83vw; top: 0; font-size: 2.6vh; font-weight: 500; line-height: 1.2; letter-spacing: .16em; opacity: .88;
+  white-space: nowrap; -webkit-transition: opacity .16s; transition: opacity .16s; }
+.row.on h2 { opacity: 1; }
+.strip { position: absolute; left: 5.83vw; top: 4.4vh; height: 11.5vh; }
+.strip a { position: absolute; top: 0; width: 10vh; height: 10vh; cursor: pointer; opacity: .5; -webkit-transition: opacity .16s; transition: opacity .16s; }
+/* Arranging: tiles slide to their new places; the one picked up gets a thick ring,
+   arrows in the gaps beside it show it can move, and every other tile steps back.
+   It grows no more than a chosen tile, so it never covers the row's name above it. */
+body.arranging .strip a { -webkit-transition: left .26s cubic-bezier(.22,1,.36,1), opacity .16s; transition: left .26s cubic-bezier(.22,1,.36,1), opacity .16s; }
+body.holding .row .strip a { opacity: .35; }
+.strip a.held { z-index: 2; }
+.row.on .strip a { opacity: .78; }
+.row.on .strip a.sel { opacity: 1; }
+.tile { position: relative; width: 10vh; height: 10vh; border-radius: 1.8vh; overflow: hidden; background: rgba(20,16,12,.86);
+  box-shadow: 0 .9vh 2.8vh rgba(0,0,0,.45);
+  -webkit-transition: -webkit-transform .3s cubic-bezier(.22,1,.36,1); transition: transform .3s cubic-bezier(.22,1,.36,1); }
+/* The chosen tile is fully solid, its outline too: nothing of the picture shows through. */
+.row.on a.sel .tile { -webkit-transform: scale(1.1); transform: scale(1.1); background: rgb(20,16,12); box-shadow: 0 0 0 .35vh #f4f1ec, 0 1.6vh 4vh rgba(0,0,0,.6); }
+.tile.port { background: rgba(58,52,46,.82); }
+.row.on a.sel .tile.port { background: rgb(58,52,46); }
+.row.on a.sel.press .tile { -webkit-animation: press .26s cubic-bezier(.22,1,.36,1); animation: press .26s cubic-bezier(.22,1,.36,1); }
+.row.on a.held .tile { box-shadow: 0 0 0 .55vh #f4f1ec, 0 2.2vh 5vh rgba(0,0,0,.7); }
+/* Each arrow is centered in the gap between the held tile's ring and its neighbor. */
+.grip { position: absolute; left: 0; top: 0; width: 10vh; height: 10vh; pointer-events: none; }
+.grip svg { position: absolute; width: 3.6vh; height: 3.6vh; }
+.grip .gl { left: -3.75vh; top: 3.2vh; }
+.grip .gr { right: -3.75vh; top: 3.2vh; }
+/* In Settings' Show/Hide, the tile on the chosen line lights up in its row. */
+.row .strip a.peek { opacity: 1; }
+.strip a.peek .tile { -webkit-transform: scale(1.1); transform: scale(1.1); box-shadow: 0 0 0 .35vh rgba(244,241,236,.9), 0 1.6vh 4vh rgba(0,0,0,.6); }
+.tile img.icon { display: block; width: 100%; height: 100%; }
+/* An app without an icon (or whose icon fails): its first letter, and its name small beneath. */
+.tile .blank { position: absolute; top: 0; left: 0; right: 0; bottom: 0; text-align: center; }
+.tile .blank b { display: block; padding-top: 2vh; font-size: 4.3vh; font-weight: 500; line-height: 1; }
+.tile .blank small { position: absolute; left: 1vh; right: 1vh; bottom: 1.1vh; font-size: 1.5vh; font-weight: 500;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: .85; }
+.tile .logo { position: absolute; top: 0; left: 0; right: 0; bottom: 0; display: -webkit-box; display: -webkit-flex; display: flex;
+  -webkit-box-align: center; -webkit-align-items: center; align-items: center; -webkit-box-pack: center; -webkit-justify-content: center; justify-content: center; }
+.tile .logo svg, .tile .logo img { display: block; }
+.tile .port { -webkit-box-orient: vertical; -webkit-flex-direction: column; flex-direction: column; }
+.tile .port small { display: block; font-size: 1.85vh; font-weight: 500; letter-spacing: .2em; opacity: .88; margin-left: .2em; }
+.tile .port big { display: block; font-size: 4.7vh; font-weight: 300; line-height: 1; }
+/* The name of the chosen tile, centred under it (as wide as its words, so it centres
+   truly), following it along the row. A short message (it didn't open, it can't be
+   found) takes the name's place for a few seconds. It vanishes at once when the
+   selection moves (so the next tile's name never flashes), and fades in. */
+.lab { position: absolute; top: 11.5vh; max-width: 34vh; text-align: center; font-size: 2.3vh; font-weight: 400; line-height: 1.2;
+  letter-spacing: .01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; pointer-events: none; }
+.row.on .lab.on { opacity: 1; -webkit-transition: opacity .12s; transition: opacity .12s; }
+.lab.msg { color: #ffd8cc; }
+/* MISSING: an input the TV doesn't list; its logo dims and the word runs along the bottom. */
+.strip a.na .logo { opacity: .45; }
+.strip a.na .tile:after { position: absolute; left: 0; right: 0; bottom: 0; content: "MISSING";
+  padding: .6vh 0 .7vh; text-align: center; text-indent: .2em; font-size: 1.35vh; font-weight: 500; letter-spacing: .2em; background: rgba(0,0,0,.45); }
+/* Idle: after a few minutes untouched only the background, clock and weather stay. */
+#rows, #gear { -webkit-transition: opacity 1.2s; transition: opacity 1.2s; }
+body.idle #rows, body.idle #gear { opacity: 0; }
+/* The gear, bottom right, lined up under the weather: as far in from the right edge,
+   and up from the bottom, as the weather is in from the right and down from the top.
+   No disc behind it: a soft shadow, like the weather's icon. Chosen, it lights up, grows and
+   thickens, the way a tile does. With Settings open it moves left of the panel, as the
+   weather does, so a new gear can be seen in place. */
+#gear { position: absolute; right: 6.45vw; bottom: 7.69vh; width: 7vh; height: 7vh; cursor: pointer; text-shadow: none;
+  -webkit-animation: rise .8s .4s cubic-bezier(.2,.7,.2,1) backwards; animation: rise .8s .4s cubic-bezier(.2,.7,.2,1) backwards; }
+#gear i { position: absolute; right: 0; top: 0; width: 7vh; height: 7vh; color: #f4f1ec; opacity: .8;
+  -webkit-transition: -webkit-transform .16s cubic-bezier(.22,1,.36,1), opacity .16s; transition: transform .16s cubic-bezier(.22,1,.36,1), opacity .16s; }
+#gear svg { display: block; width: 7vh; height: 7vh; -webkit-filter: drop-shadow(0 .3vh 1.2vh rgba(0,0,0,.8)); filter: drop-shadow(0 .3vh 1.2vh rgba(0,0,0,.8)); }
+/* The panel pushes it: it moves with the panel's edge, on the panel's own timing, so the gap between them holds. */
+#gear { -webkit-transition: opacity 1.2s, -webkit-transform .26s cubic-bezier(.22,1,.36,1); transition: opacity 1.2s, transform .26s cubic-bezier(.22,1,.36,1); }
+/* Beside the panel it shrinks as the Nest and Pi-hole do, so its top and bottom still meet theirs. */
+body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 50%; -webkit-transform: translate3d(-70vh,0,0) scale(.72); transform: translate3d(-70vh,0,0) scale(.72); }
+/* Every gear fills its box, as tall as the Nest and Pi-hole beside it. */
+#gear svg.solid { position: absolute; left: 0; top: 0; }
+#gear.sel i { opacity: 1; -webkit-transform: scale(1.1); transform: scale(1.1); }
+#gear.sel svg { stroke-width: 2; }
+/* Hidden rather than taken out, so its opening rise doesn't play again. */
+#gear.away { visibility: hidden; }
+/* While arranging: what's happening, then what the keys do, each key drawn as a key.
+   It sits bottom left under the rows, in the corner widgets' place (they fade meanwhile). */
+#status { position: absolute; left: 5.83vw; bottom: 7.69vh; display: none; font-size: 2.6vh; line-height: 7vh; white-space: nowrap;
+  text-shadow: 0 .2vh 1vh rgba(0,0,0,.85), 0 0 3vh rgba(0,0,0,.6); }
+#status.on { display: block; }
+#status b { font-weight: 600; margin-right: 1.6vh; }
+#status svg { display: inline-block; vertical-align: middle; width: 1.9vh; height: 1.9vh; margin-top: -.3vh; }
+#status i { display: inline-block; vertical-align: middle; margin: -.4vh 1.1vh 0 3vh; padding: 0 1vh; min-width: 2.6vh; text-align: center;
+  border: .2vh solid rgba(244,241,236,.75); border-radius: .8vh; font-size: 1.8vh; font-style: normal; font-weight: 600; letter-spacing: .08em;
+  line-height: 3.2vh; text-transform: uppercase; background: rgba(20,16,12,.45); box-shadow: 0 .3vh 1.2vh rgba(0,0,0,.45); }
+/* Settings slide in from the right. The rows stay in view beside them, so each change shows at once. */
+#panel { position: absolute; top: 0; right: 0; bottom: 0; width: 70vh; background: #1c1712; box-shadow: -1vh 0 6vh rgba(0,0,0,.55); text-shadow: none;
+  visibility: hidden; -webkit-transform: translate3d(100%,0,0); transform: translate3d(100%,0,0);
+  -webkit-transition: -webkit-transform .26s cubic-bezier(.22,1,.36,1), visibility 0s .26s; transition: transform .26s cubic-bezier(.22,1,.36,1), visibility 0s .26s; }
+#panel.on { visibility: visible; -webkit-transform: translate3d(0,0,0); transform: translate3d(0,0,0);
+  -webkit-transition: -webkit-transform .26s cubic-bezier(.22,1,.36,1); transition: transform .26s cubic-bezier(.22,1,.36,1); }
+#panel h2 { position: absolute; left: 4.6vh; top: 7.69vh; font-size: 4.4vh; font-weight: 500; line-height: 1; }
+/* The main page's title (BespokeUI, its version) sits centered over the list, larger and bold,
+   with the same space above it as below it (to the first heading), so the whole list fits. */
+#panel h2.main { left: 0; right: 0; top: 2.2vh; text-align: center; font-size: 4.8vh; font-weight: 700; }
+#plist { position: absolute; left: 3vh; right: 3vh; top: 13.6vh; bottom: 2vh; overflow: hidden; font-size: 2.7vh; font-weight: 500; }
+/* overflow: hidden keeps the first heading's top margin inside the list, so the list doesn't slip down past the panel's foot. */
+#panel h2.main + #plist { top: 8.6vh; }
+#pinner { position: relative; overflow: hidden; }
+#pinner.full { height: 100%; }
+/* Reset to default sits at the foot of the main list, under its own rule, with the credits
+   button square at its right and the copyright, small and centered, below them. */
+#plist section.pins { position: absolute; left: 0; right: 0; bottom: 0; margin: 0;
+  display: -webkit-box; display: -webkit-flex; display: flex; -webkit-flex-wrap: wrap; flex-wrap: wrap; }
+#plist section.pins p.legal { width: 100%; -webkit-flex: none; flex: none; margin-top: 1.2vh; text-align: center;
+  font-size: 1.5vh; line-height: 2.1vh; font-weight: 400; color: rgba(244,241,236,.5); }
+/* The site link: a muted amber from the same warm palette, brighter under the pointer. */
+#plist section.pins p.legal a { color: #b98c64; text-decoration: none; -webkit-transition: color .15s; transition: color .15s; }
+#plist section.pins p.legal a:hover { color: #e9bd92; }
+/* When the list is too long for that, they follow the last line instead. */
+#pinner.flow section.pins { position: relative; margin-top: 3.6vh; }
+#plist section.pins:before { content: ""; position: absolute; left: 1.6vh; right: 1.6vh; top: -1.8vh; border-top: .15vh solid rgba(244,241,236,.16); }
+#plist section.pins div.pin { -webkit-box-flex: 1; -webkit-flex: 1; flex: 1; }
+#plist section.pins div.side { -webkit-box-flex: 0; -webkit-flex: none; flex: none; margin-left: 1.2vh; padding: 1.2vh; }
+#plist section.pins div.side svg { display: block; width: 3.2vh; height: 3.2vh; }
+/* Section headings (Tiles, Theme, Widgets; Details, Stats), set like the rows' names. */
+#plist h3 { margin: 2.2vh 1.6vh 1vh; font-size: 1.9vh; font-weight: 500; line-height: 1; letter-spacing: .16em; text-transform: uppercase; opacity: .55; }
+#plist h3:first-child { margin-top: 1vh; }
+#plist hr { margin: 1.6vh; border: 0; border-top: .15vh solid rgba(244,241,236,.16); }
+/* A line: what it does, and on the right its value (Left and Right change it), a box, or an arrow onward. */
+#plist div.it { display: -webkit-box; display: -webkit-flex; display: flex; -webkit-box-pack: justify; -webkit-justify-content: space-between; justify-content: space-between;
+  -webkit-box-align: center; -webkit-align-items: center; align-items: center; padding: .9vh 1.6vh; border-radius: 1vh; white-space: nowrap; cursor: pointer; }
+#plist div.it span { overflow: hidden; text-overflow: ellipsis; }
+#plist div.it em { margin-left: 3vh; font-style: normal; font-weight: 400; opacity: .75; white-space: nowrap; }
+#plist div.it em svg { display: inline-block; vertical-align: middle; width: 2.8vh; height: 2.8vh; margin-top: -.3vh; }
+/* Every value ends in the same column: an arrow, a tick, a box, or a blank of the same width,
+   so the values line up down the right edge whatever follows them. */
+#plist div.it em svg.on, #plist div.it em svg.tick, #plist div.it em svg.cy, #plist div.it em i { margin-left: .6vh; }
+#plist div.it em i { display: inline-block; width: 2.8vh; }
+#plist div.it em svg.cy { opacity: .45; }
+/* Icons: each choice drawn before its name. */
+#plist div.it em .pic svg { width: 3.4vh; height: 3.4vh; margin: -.4vh 1.2vh 0 0; }
+#plist div.it em svg.cy.pv { margin: -.3vh .6vh 0 0; }
+#plist div.it .box .tk { stroke: #1c1712; }
+#plist div.sel { background: #f4f1ec; color: #16120e; }
+#plist div.sel em { opacity: .85; }
+#plist div.sel em svg.cy { opacity: 1; }
+#plist div.sel .box .tk { stroke: #f4f1ec; }
+/* Show/Hide: each row's line (its box turns the row on or off), its tiles under it; hidden ones dimmed. */
+#plist div.grp { margin-top: 1.8vh; font-size: 2.3vh; letter-spacing: .12em; text-transform: uppercase; }
+#plist div.grp:first-child { margin-top: 0; }
+#plist div.sub { padding-left: 3.6vh; }
+#plist div.dim span { opacity: .5; }
+#plist div.sel.dim span { opacity: .65; }
+/* Warnings, and a short word in place of a value after a change. */
+#plist div.warn, #plist div.flash em { color: #ffd8cc; opacity: 1; }
+#plist div.warn.sel { background: #ffd8cc; color: #16120e; }
+#plist div.flash.sel em { color: #8f2f10; }
+/* The list glides; its edges fade where more of it lies beyond. */
+#panel:before, #panel:after { content: ""; position: absolute; z-index: 1; left: 0; right: 0; pointer-events: none; opacity: 0;
+  -webkit-transition: opacity .16s; transition: opacity .16s; }
+#panel:before { top: 13.6vh; height: 5vh; background: linear-gradient(#1c1712 25%, rgba(28,23,18,0)); }
+#panel:after { bottom: 2vh; height: 8vh; background: linear-gradient(rgba(28,23,18,0), #1c1712 75%); }
+#panel.home:before { top: 8.6vh; }
+#panel.up:before, #panel.more:after { opacity: 1; }
+</style>
+</head>
+<body>
+<div id="bg"><div><i></i></div><div><i></i></div><b></b></div>
+<div id="veil"></div>
+<header><div id="clock"></div></header>
+<div id="weather"></div>
+<div id="corner"><div id="indoor" class="wid"></div><div id="pihole" class="wid"></div></div>
+<div id="rows"><div id="column"></div></div>
+<div id="gear"></div>
+<div id="status"></div>
+<div id="panel"><h2 class="main">Settings</h2><div id="plist"><div id="pinner"></div></div></div>
+<script src="config.js"></script>
+<script src="themes/cities/theme.js"></script>
+<script src="themes/games/theme.js"></script>
+<script src="themes/nature/theme.js"></script>
+<script src="themes/space/theme.js"></script>
+<script>
+// Packs of your own, named in config.js (packs), load after the four that come with it.
+(function () {
+  var own = (window.BESPOKE && window.BESPOKE.packs) || [], i;
+  for (i = 0; i < own.length; i++) {
+    if (/^[a-z0-9-]+$/.test(own[i])) document.write('<script src="themes/' + own[i] + '/theme.js"><\/script>');
+  }
+})();
+</script>
+<script>
+(function () {
+  // What can be plugged into an HDMI port, as Settings lists it. Each shows as a tile
+  // in its own colour. logo: a key of SHAPES (drawn) or an image in logos/; w: its
+  // width as a share of the tile. A port with none shows its number.
+  var DEVICE_GROUPS = [
+    ['Game consoles', [
+      { id: 'ps4', name: 'PlayStation 4', color: '#00439c', logo: 'ps', w: 0.6 },
+      { id: 'ps5', name: 'PlayStation 5', color: '#00439c', logo: 'ps5', w: 0.74 },
+      { id: 'xbox', name: 'Xbox', color: '#107c10', logo: 'logos/xbox.png', w: 0.62 },
+      { id: 'switch', name: 'Nintendo Switch', color: '#e60012', logo: 'logos/nintendoswitch.png', w: 0.5 },
+      { id: 'switch2', name: 'Nintendo Switch 2', color: '#e60012', logo: 'logos/nintendoswitch2.png', w: 0.56 }]],
+    ['Streaming sticks', [
+      { id: 'firetv', name: 'Fire TV', color: '#232f3e', logo: 'logos/firetv.png', w: 0.7 },
+      { id: 'appletv', name: 'Apple TV', color: '#2b2b2e', logo: 'appletv', w: 0.72 },
+      { id: 'roku', name: 'Roku', color: '#6c2c91', logo: 'roku', w: 0.74 },
+      { id: 'googletv', name: 'Chromecast or Google TV', color: '#1a73e8', logo: 'googletv', w: 0.5 }]],
+    ['Computers', [
+      { id: 'pc', name: 'PC', color: '#33475b', logo: 'pc', w: 0.52 },
+      { id: 'mac', name: 'Mac', color: '#4a4a50', logo: 'mac', w: 0.46 },
+      { id: 'steamdeck', name: 'Steam Deck', color: '#1b2838', logo: 'steamdeck', w: 0.46 },
+      { id: 'laptop', name: 'Laptop', color: '#3d4a42', logo: 'laptop', w: 0.56 }]],
+    ['Other boxes', [
+      { id: 'cable', name: 'Cable or satellite box', color: '#3f3a34', logo: 'settop', w: 0.56 },
+      { id: 'bluray', name: 'Blu-ray player', color: '#1c4f9c', logo: 'disc', w: 0.5 },
+      { id: 'soundbar', name: 'Soundbar or receiver', color: '#2f3437', logo: 'speaker', w: 0.48 }]]
+  ];
+  var DEVICE = {};
+  for (var dg = 0; dg < DEVICE_GROUPS.length; dg++)
+    for (var dd = 0; dd < DEVICE_GROUPS[dg][1].length; dd++) DEVICE[DEVICE_GROUPS[dg][1][dd].id] = DEVICE_GROUPS[dg][1][dd];
+  // A port left on Automatic shows the device its name on the TV points to (a name
+  // given in the TV's input settings, or one the device sends over HDMI-CEC); the first
+  // rule that matches wins. Rules after Lightkeeper's (github.com/chiotas/lightkeeper, MIT).
+  var GUESS = [
+    // Short words match only at the start of a word, and Switch only at the start of a name or after Nintendo,
+    // so a "Network Switch" or "Dishwasher cam" isn't taken for a console or a Dish box.
+    [/(^|[^a-z])ps ?5(?!\d)|playstation ?5/i, 'ps5'], [/(^|[^a-z])ps ?4(?!\d)|playstation/i, 'ps4'], [/xbox/i, 'xbox'],
+    [/(^|nintendo ?)switch ?2\b/i, 'switch2'], [/^switch\b|nintendo/i, 'switch'], [/steam ?deck/i, 'steamdeck'],
+    [/apple ?tv/i, 'appletv'], [/chromecast|google ?tv/i, 'googletv'], [/fire ?(tv|stick)|\baft/i, 'firetv'], [/roku/i, 'roku'],
+    [/\bmac|imac/i, 'mac'], [/laptop|notebook/i, 'laptop'], [/\bpc\b|computer|desktop|windows/i, 'pc'],
+    [/blu.?ray|dvd/i, 'bluray'], [/sound ?bar|receiver|\bavr\b|denon|yamaha|onkyo|marantz|sonos|(^|[^a-z])bose/i, 'soundbar'],
+    [/(^|[^a-z])cable|satellite|set.?top|decoder|directv|(^|[^a-z])dish(?!washer)|xfinity|spectrum|tivo/i, 'cable']
+  ];
+  // Your own settings come from config.js (a copy of config.example.js, kept out of git).
+  // Without one: no weather location (Glasshouse's weather instead), no Nest or Pi-hole.
+  var CONFIG = window.BESPOKE || {};
+  // What Automatic falls back on when a port's name gives no clue: { port: device id }.
+  var START = CONFIG.start || {};
+  // Where the weather is for. Open-Meteo is asked at most every 30 minutes.
+  var PLACE = CONFIG.place || {};
+  if (PLACE.fahrenheit !== false) PLACE.fahrenheit = true;
+  var HAS_PLACE = typeof PLACE.lat === 'number' && typeof PLACE.lon === 'number';
+  // The indoor temperature: a small helper on the home network reads it from the Nest
+  // and answers here (docs/HELPER.md). Asked every 30 seconds. null leaves the corner empty.
+  var INDOOR = CONFIG.indoor || null;
+  // Pi-hole's numbers for today, passed on by the same helper (Pi-hole itself answers
+  // only on its own box, and only with a password). null leaves it out.
+  var PIHOLE = CONFIG.pihole || null;
+  // Apps whose id starts like these go in System; every other app goes in Apps.
+  var SYSTEM = /^(com\.webos\.|com\.lge\.|com\.palm\.)/;
+  // Background theme packs, each a folder in themes/ with its pictures and a theme.js
+  // (loaded above this one: the four that come with it, A to Z, then config.js's own packs).
+  // A pack with no pictures yet leaves the background plain. DEFAULT_THEME is the one used
+  // until another is picked, or the first pack when it isn't installed (it's a pack of your
+  // own, kept out of git).
+  var THEMES = window.THEMES || [], DEFAULT_THEME = 'superheroes';
+  // Minutes between pictures for each Rotation that changes on a timer.
+  var BG_EVERY = { five: 5, ten: 10 };
+  // Drawn logos, each a path with the box its shape fills: brands from Simple Icons (CC0),
+  // the rest from Phosphor Icons (fill weight, MIT; logos/LICENSE-phosphor.txt).
+  var SHAPES = {
+    ps: { box: '0 0 24 24', d: 'M8.984 2.596v17.547l3.915 1.261V6.688c0-.69.304-1.151.794-.991.636.18.76.814.76 1.505v5.875c2.441 1.193 4.362-.002 4.362-3.152 0-3.237-1.126-4.675-4.438-5.827-1.307-.448-3.728-1.186-5.39-1.502zm4.656 16.241l6.296-2.275c.715-.258.826-.625.246-.818-.586-.192-1.637-.139-2.357.123l-4.205 1.5V14.98l.24-.085s1.201-.42 2.913-.615c1.696-.18 3.785.03 5.437.661 1.848.601 2.04 1.472 1.576 2.072-.465.6-1.622 1.036-1.622 1.036l-8.544 3.107V18.86zM1.807 18.6c-1.9-.545-2.214-1.668-1.352-2.32.801-.586 2.16-1.052 2.16-1.052l5.615-2.013v2.313L4.205 17c-.705.271-.825.632-.239.826.586.195 1.637.15 2.343-.12L8.247 17v2.074c-.12.03-.256.044-.39.073-1.939.331-3.996.196-6.038-.479z' },
+    ps5: { box: '0 0 24 24', d: 'M10.4499 14.56905a1.38287 1.38287 0 001.38287-1.38287v-2.37841a.83315.83315 0 01.83416-.83315h2.68403a.03732.03732 0 00.03631-.03732V9.4612a.03631.03631 0 00-.0363-.0363H12.1172a1.38287 1.38287 0 00-1.38388 1.38286v2.38043a.83416.83416 0 01-.83315.83415H7.25347a.03631.03631 0 00-.03631.03632v.47608a.03631.03631 0 00.03631.03631zm6.04488-3.21156V9.4612a.03631.03631 0 01.0363-.0363h7.30772a.03732.03732 0 01.03732.0363v.47609a.03833.03833 0 01-.03732.03732h-6.20929a.03631.03631 0 00-.0363.03631v1.2356a.3954.3954 0 00.3964.39741h4.62267a1.46457 1.46457 0 010 2.9251h-6.0812a.03631.03631 0 01-.0363-.0363v-.47407a.03631.03631 0 01.0363-.03632h5.53047a.91586.91586 0 10-.00706-1.8307h-4.72656a.83315.83315 0 01-.83315-.83416m-10.84608.28645a.83466.83466 0 000-1.66932H.03654a.03732.03732 0 01-.03632-.03732V9.4612a.03631.03631 0 01.03632-.0363h6.1528a1.38388 1.38388 0 010 2.76673H1.9328a.83315.83315 0 00-.83315.83416v1.51299a.03631.03631 0 01-.03631.0363H.03654a.03631.03631 0 01-.03632-.04034v-1.51298a1.38287 1.38287 0 011.38388-1.37783Z' },
+    appletv: { box: '0 0 24 24', d: 'M20.57 17.735h-1.815l-3.34-9.203h1.633l2.02 5.987c.075.231.273.9.586 2.012l.297-.997.33-1.006 2.094-6.004H24zm-5.344-.066a5.76 5.76 0 0 1-1.55.207c-1.23 0-1.84-.693-1.84-2.087V9.646h-1.063V8.532h1.121V7.081l1.476-.602v2.062h1.707v1.113H13.38v5.805c0 .446.074.75.214.932.14.182.396.264.75.264.207 0 .495-.041.883-.115zm-7.29-5.343c.017 1.764 1.55 2.358 1.567 2.366-.017.042-.248.842-.808 1.658-.487.71-.99 1.418-1.79 1.435-.783.016-1.03-.462-1.93-.462-.89 0-1.17.445-1.913.478-.758.025-1.344-.775-1.838-1.484-.998-1.451-1.765-4.098-.734-5.88.51-.89 1.426-1.451 2.416-1.46.75-.016 1.468.512 1.93.512.461 0 1.327-.627 2.234-.536.38.016 1.452.157 2.136 1.154-.058.033-1.278.743-1.27 2.219M6.468 7.988c.404-.495.685-1.18.61-1.864-.585.025-1.294.388-1.723.883-.38.437-.71 1.138-.619 1.806.652.05 1.328-.338 1.732-.825Z' },
+    googletv: { box: '0 0 24 24', d: 'M3.11 3.245A3.117 3.117 0 0 0 0 6.355V13.7a1.87 1.87 0 0 0 1.878 1.878h2.588V5.124c0-.73.313-1.399.814-1.879zm3.944 0a1.87 1.87 0 0 0-1.879 1.879V7.71h16.947v.021c.73 0 1.398.313 1.878.814v-2.19a3.117 3.117 0 0 0-3.11-3.11zm12.48 5.176v10.455c0 .73-.313 1.399-.814 1.879h2.17a3.117 3.117 0 0 0 3.11-3.11V10.3a1.87 1.87 0 0 0-1.878-1.878zM0 15.475v2.17a3.117 3.117 0 0 0 3.11 3.11h13.836a1.87 1.87 0 0 0 1.878-1.879V16.29H1.878c-.73 0-1.398-.314-1.878-.814' },
+    roku: { box: '0 0 24 24', d: 'M16.34 9.853l-2.254 2.254v-2.26H12.13v5.744h1.957v-2.33l2.353 2.33h2.46l-2.988-2.99 2.477-2.476v3.411c0 1.133.679 2.177 2.393 2.177.815 0 1.56-.462 1.922-.88l.88.759H24v-5.74h-1.951v3.718c-.22.384-.528.627-1.002.627-.482 0-.703-.286-.703-1.198V9.853zm-4.591 2.869A3.004 3.004 0 1 1 8.738 9.73a2.997 2.997 0 0 1 3.011 2.99m-3.011-1.57c-.518 0-.956.704-.956 1.572 0 .867.438 1.57.956 1.57.528 0 .968-.702.968-1.57 0-.869-.438-1.572-.968-1.572zm-2.206 4.447H4.313L2.55 13.153h-.594v2.44H0V8.26h2.8c1.616 0 2.935 1.1 2.935 2.45 0 .826-.505 1.562-1.273 2.013l2.07 2.875m-2.75-4.888A1.226 1.226 0 0 0 2.56 9.478h-.604v2.453h.605a1.225 1.225 0 0 0 1.22-1.221Z' },
+    steamdeck: { box: '0 0 24 24', d: 'M8.999 0v4.309c4.242 0 7.694 3.45 7.694 7.691s-3.452 7.691-7.694 7.691V24c6.617 0 12-5.383 12-12s-5.383-12-12-12Zm0 6.011c-3.313 0-6 2.687-5.998 6a5.999 5.999 0 1 0 5.998-6z' },
+    pc: { box: '0 0 256 256', d: 'M208,40H48A24,24,0,0,0,24,64V176a24,24,0,0,0,24,24h72v16H96a8,8,0,0,0,0,16h64a8,8,0,0,0,0-16H136V200h72a24,24,0,0,0,24-24V64A24,24,0,0,0,208,40Zm0,144H48a8,8,0,0,1-8-8V160H216v16A8,8,0,0,1,208,184Z' },
+    laptop: { box: '0 0 256 256', d: 'M232,168h-8V72a24,24,0,0,0-24-24H56A24,24,0,0,0,32,72v96H24a8,8,0,0,0-8,8v16a24,24,0,0,0,24,24H216a24,24,0,0,0,24-24V176A8,8,0,0,0,232,168ZM112,72h32a8,8,0,0,1,0,16H112a8,8,0,0,1,0-16ZM224,192a8,8,0,0,1-8,8H40a8,8,0,0,1-8-8v-8H224Z' },
+    mac: { box: '0 0 256 256', d: 'M128.23,30A40,40,0,0,1,167,0h1a8,8,0,0,1,0,16h-1a24,24,0,0,0-23.24,18,8,8,0,1,1-15.5-4ZM223.3,169.59a8.07,8.07,0,0,0-2.8-3.4C203.53,154.53,200,134.64,200,120c0-17.67,13.47-33.06,21.5-40.67a8,8,0,0,0,0-11.62C208.82,55.74,187.82,48,168,48a72.23,72.23,0,0,0-40,12.13,71.56,71.56,0,0,0-90.71,9.09A74.63,74.63,0,0,0,16,123.4a127,127,0,0,0,40.14,89.73A39.8,39.8,0,0,0,83.59,224h87.68a39.84,39.84,0,0,0,29.12-12.57,125,125,0,0,0,17.82-24.6C225.23,174,224.33,172,223.3,169.59Z' },
+    settop: { box: '0 0 256 256', d: 'M224,64H32A16,16,0,0,0,16,80v96a16,16,0,0,0,16,16H224a16,16,0,0,0,16-16V80A16,16,0,0,0,224,64Zm-36,76a12,12,0,1,1,12-12A12,12,0,0,1,188,140Z' },
+    disc: { box: '0 0 256 256', d: 'M188.3,43.31a8,8,0,0,0-.65-.5c-.23-.16-.47-.31-.71-.45a103.85,103.85,0,1,0,1.36,1ZM128,152a24,24,0,1,1,24-24A24,24,0,0,1,128,152Zm88-24c0,2.47-.11,4.92-.31,7.34L168,126.92a39.83,39.83,0,0,0-11-26.41l27.78-39.67A87.8,87.8,0,0,1,216,128Z' },
+    speaker: { box: '0 0 256 256', d: 'M152,160a24,24,0,1,1-24-24A24,24,0,0,1,152,160ZM208,40V216a16,16,0,0,1-16,16H64a16,16,0,0,1-16-16V40A16,16,0,0,1,64,24H192A16,16,0,0,1,208,40ZM116,68a12,12,0,1,0,12-12A12,12,0,0,0,116,68Zm52,92a40,40,0,1,0-40,40A40,40,0,0,0,168,160Z' }
+  };
+  // Hidden until shown again in Settings: none, so every app shows at first.
+  var DEFAULT_HIDDEN = [];
+  // Minutes untouched before the rows fade, leaving the background, clock and weather.
+  var IDLE_MIN = 3;
+  // Sizes in vh: the room each tile takes along its row, and each row's height.
+  var TILE = 10, PITCH = 13, ROW_H = 21;
+  // The span tiles are chosen in, as fractions of the screen's width: from the row titles'
+  // edge (where the left fade ends, see .track) to the right margin. Only tiles wholly inside
+  // it take the pointer, and names stay inside it.
+  var CLEAR_L = 0.058, CLEAR_R = 0.9417;
+  // The column keeps this row at the top once it has to move.
+  var ANCHOR_ROW = 1;
+  // How quickly the rows glide: about the time, in ms, a glide takes to settle.
+  var GLIDE_MS = 300;
+
+  var G = window.Glasshouse;
+  var column = document.getElementById('column');
+  var rows = [], r = 0, wanted = null;
+
+  // What this launcher remembers, kept by Glasshouse: hidden tiles, apps moved
+  // between rows, how often each is opened, the place in each row, and how the
+  // background is chosen.
+  // order: each row's tiles as arranged (row name to keys); tiles not in it follow,
+  // in the dashboard's order. pinned: tiles moved to the front before arranging
+  // existed; they still lead the tiles not yet arranged. rowsOff: rows turned off.
+  // sort: how Apps and System are ordered: 'own' (as arranged), 'used' (most opened
+  // first, re-sorted at most once a day, from the usedOrder snapshot) or 'az' (the default).
+  // theme: the background theme's id. bg: when the picture changes ('random', each time
+  // the launcher starts; 'daily'; 'five' or 'ten', every BG_EVERY minutes while idle). motion: 'drift'
+  // (the theme's change, then a slow drift), 'change' (the change only) or 'off' (a plain
+  // fade). drift: its speed. nestOff, piOff: a corner widget turned off. nestHide: the
+  // Nest's details left out (NEST_PARTS). piStats: the Pi-hole stats shown (PI_STATS).
+  // ports: the device picked for each HDMI port (by number) and other input (by input id):
+  // a DEVICE id, or 'empty'; one not in it is on Automatic. wxIcons, nestIcon, gearIcon: the
+  // icons chosen (an id in WX_SETS, NEST_ICONS, GEAR_ICONS). wxOff: the weather turned off.
+  // wxHide: its details left out (WX_PARTS). sfx, music: the clicks and the theme's music on;
+  // sfxVol, musicVol: how loud ('low', 'medium', 'high'). soundPack: the clicks and music
+  // used (an id in SOUNDS), or '' for the picture pack's own. musicWait: how many seconds
+  // after Home appears the music starts (one of WAITS).
+  var prefs = { hidden: DEFAULT_HIDDEN.slice(), pinned: [], moved: {}, uses: {}, pos: {}, bg: 'five',
+    sort: 'az', usedOrder: { day: '', keys: [] }, order: {}, rowsOff: {}, theme: '', motion: 'drift', drift: 'fast',
+    nestOff: false, nestHide: [], piOff: false, piStats: ['queries', 'blocked'], ports: {},
+    wxIcons: 'phosphor', nestIcon: 'gflat', gearIcon: 'ph', wxOff: false, wxHide: [],
+    sfx: true, sfxVol: 'medium', music: true, musicVol: 'medium', soundPack: '', musicWait: 3, v: 2 };
+  // Every setting as it starts, for Reset to default.
+  var PREF_DEFAULTS = JSON.stringify(prefs);
+  var prefsTimer = null, prefsRev = 0, hiddenCount = 0;
+  var SORTS = ['own', 'used', 'az'], SORT_NAMES = { own: 'Your order', used: 'Most used', az: 'A to Z' };
+  var BG_MODES = ['random', 'daily', 'five', 'ten'], BG_NAMES = { random: 'When it opens', daily: 'Once a day', five: 'Every 5 min', ten: 'Every 10 min' };
+  var MOTION_NAMES = { drift: 'Drift', change: 'Transitions only', off: 'Off' };
+  var DRIFT_NAMES = { slow: 'Slow drift', normal: 'Drift', fast: 'Fast drift' };
+  function cycleIn(list, v, d) { var i = list.indexOf(v); if (i < 0) i = 0; return list[(i + d + list.length) % list.length]; }
+  var ROW_NAMES = ['Inputs', 'Apps', 'System'];
+  function rowOn(name) { return !prefs.rowsOff[name]; }
+  // Every tile there is, hidden or not, for the show and hide list: row name to [{ key, title, hidden }].
+  var catalog = { Inputs: [], Apps: [], System: [] };
+  // The TV's catalogue as last read, to rebuild the rows at once after a setting changes.
+  var catObj = null;
+  // Colours for apps without an icon, picked by name so each app keeps its own.
+  var TINTS = ['#5a4632', '#33485a', '#4f3a55', '#2f5249', '#5c3b36', '#45502f'];
+  function today() { var d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
+  // layout: the change moves tiles about, so the rows are built again on the next look.
+  function savePrefs(now, layout) {
+    if (layout) prefsRev++;
+    clearTimeout(prefsTimer);
+    prefsTimer = setTimeout(function () { prefsTimer = null; store('prefs', prefs); }, now ? 0 : 1500);
+  }
+  // A change still waiting to be saved is saved at once: when Settings closes, or when the
+  // launcher is covered or the TV goes to sleep, so switching off then can't lose it.
+  function flushPrefs() { if (prefsTimer) { clearTimeout(prefsTimer); prefsTimer = null; store('prefs', prefs); } }
+  document.addEventListener('visibilitychange', function () { if (document.hidden) flushPrefs(); });
+  window.addEventListener('pagehide', flushPrefs);
+  function has(list, v) { for (var i = 0; i < list.length; i++) if (list[i] === v) return true; return false; }
+  function drop(list, v) { for (var i = list.length - 1; i >= 0; i--) if (list[i] === v) list.splice(i, 1); }
+  function bodyClass(name, on) {
+    var c = ' ' + document.body.className + ' ', had = c.indexOf(' ' + name + ' ') !== -1;
+    if (on === had) return;
+    document.body.className = (on ? c + name : c.replace(' ' + name + ' ', ' ')).replace(/^\s+|\s+$/g, '').replace(/\s+/g, ' ');
+  }
+
+  function vh(n) { return n * window.innerHeight / 100; }
+  function store(key, value) { if (G && G.storage) G.storage.set(key, value, function () {}); }
+  // A short message where the chosen tile's name goes, for four seconds or until the next key.
+  var msg = '', msgTimer = null;
+  function say(text) {
+    msg = text || '';
+    clearTimeout(msgTimer);
+    if (msg) msgTimer = setTimeout(function () { msg = ''; mark(); }, 4000);
+    mark();
+  }
+  function put(el, x, y) {
+    var t = 'translate3d(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px,0)';
+    el.style.webkitTransform = t; el.style.transform = t;
+  }
+
+  // Motion: each mover is a critically damped spring toward its goal: it speeds up
+  // gently, then settles without bouncing. A new goal mid-glide keeps its speed and
+  // just changes where it is heading, so quick steps flow into one another.
+  var movers = [], running = false, lastFrame = 0;
+  var frame = window.requestAnimationFrame || window.webkitRequestAnimationFrame || function (f) { return setTimeout(function () { f(new Date().getTime()); }, 16); };
+  function mover(el, vertical) {
+    var m = { el: el, v: vertical, now: 0, goal: 0, speed: 0 };
+    movers.push(m);
+    return m;
+  }
+  function aim(m, goal, jump) {
+    m.goal = goal;
+    if (jump) { m.now = goal; m.speed = 0; draw1(m); return; }
+    if (!running) { running = true; lastFrame = 0; frame(tick); }
+  }
+  function draw1(m) { if (m.v) put(m.el, 0, -m.now); else put(m.el, -m.now, 0); }
+  function tick(t) {
+    var dt = lastFrame ? Math.min(64, t - lastFrame) : 16;
+    lastFrame = t;
+    // The spring's exact step over dt (stiffness w per ms; 4.7 / w is its settling time).
+    var w = 4.7 / GLIDE_MS, e = Math.exp(-w * dt), busy = false;
+    for (var i = 0; i < movers.length; i++) {
+      var m = movers[i], x = m.now - m.goal;
+      if (Math.abs(x) < 0.5 && Math.abs(m.speed) < 0.03) { m.speed = 0; if (m.now !== m.goal) { m.now = m.goal; draw1(m); } continue; }
+      var f = (m.speed + w * x) * dt;
+      m.now = m.goal + (x + f) * e;
+      m.speed = (m.speed - w * f) * e;
+      draw1(m);
+      busy = true;
+    }
+    if (busy) frame(tick); else running = false;
+  }
+
+  // ---- Background ----
+  var bgEl = document.getElementById('bg'), bgLayers = bgEl.getElementsByTagName('div'), bgFlash = bgEl.getElementsByTagName('b')[0];
+  var bgFront = 0, bgCount = 0, bgOutTimer = null, bgTimer = null, bgDue = false, isCovered = false, bgLast = null, bgReq = 0;
+  function css(el, prop, v) { el.style['webkit' + prop.charAt(0).toUpperCase() + prop.slice(1)] = v; el.style[prop] = v; }
+  function theme() {
+    var i;
+    for (i = 0; i < THEMES.length; i++) if (THEMES[i].id === prefs.theme) return THEMES[i];
+    for (i = 0; i < THEMES.length; i++) if (THEMES[i].id === DEFAULT_THEME) return THEMES[i];
+    return THEMES[0] || null;
+  }
+  // Drift and its speed are classes on #bg; it moves only while idle with nothing covering the launcher.
+  function bgMotion() {
+    var c = prefs.motion === 'drift' ? 'drift ' + prefs.drift + (idle && !isCovered ? ' run' : '') : '';
+    if (bgEl.className !== c) bgEl.className = c;
+  }
+  // Who a picture shows: its name up to the first dash ('hulk-neon' is hulk).
+  function picHero(name) { return String(name).split('-')[0]; }
+  // The pictures in a fresh order where the same hero never comes twice in a row (nor
+  // straight after 'after'), when the pictures allow it. Each step picks at random among
+  // the pictures whose hero differs from the last one's, except that a hero holding more
+  // than half of what's left goes next, so the order can't paint itself into a corner.
+  function heroOrder(list, after, random) {
+    var left = list.slice(), out = [], prev = after ? picHero(after) : null, i;
+    while (left.length) {
+      var count = {}, most = null, ok = [];
+      for (i = 0; i < left.length; i++) {
+        var h = picHero(left[i]);
+        count[h] = (count[h] || 0) + 1;
+        if (!most || count[h] > count[most]) most = h;
+      }
+      for (i = 0; i < left.length; i++) {
+        var hi = picHero(left[i]);
+        if (hi !== prev && (count[most] * 2 <= left.length || most === prev || hi === most)) ok.push(i);
+      }
+      if (!ok.length) for (i = 0; i < left.length; i++) ok.push(i);
+      var at = ok[random ? Math.floor(Math.random() * ok.length) : 0];
+      out.push(left[at]); prev = picHero(left[at]); left.splice(at, 1);
+    }
+    return out;
+  }
+  // Pictures still to come this round, by theme: each shows once before any repeats.
+  var bgDeck = null;
+  // A new picture from the theme: the next one this round, or the day's own. Once a day
+  // goes through all the theme's pictures in a fixed order with the heroes spread out.
+  function background() {
+    var t = theme();
+    bgSchedule();
+    if (!t || !t.pictures || !t.pictures.length) { clearPicture(); return; }
+    var pick = function (last, deck) {
+      var list = t.pictures, name, i;
+      if (prefs.bg === 'daily') {
+        var d = new Date(), daily = heroOrder(list.slice().sort(), null, false);
+        name = daily[Math.floor((d.getTime() / 86400000) - d.getTimezoneOffset() / 1440) % daily.length];
+      } else {
+        // The round so far, without pictures the theme no longer has; a new round when it's spent.
+        var still = [];
+        if (deck && deck.theme === t.id && deck.left) for (i = 0; i < deck.left.length; i++) if (has(list, deck.left[i])) still.push(deck.left[i]);
+        if (!still.length) still = heroOrder(list.slice(), last, true);
+        name = still.shift();
+        bgDeck = { theme: t.id, left: still };
+        store('backgroundsLeft', JSON.stringify(bgDeck));
+      }
+      // Only the latest request is shown, so a slow load can't land over a newer one.
+      // A picture that fails to load is skipped; the current one stays.
+      var src = 'themes/' + t.id + '/' + name + '.jpg', img = new Image(), req = ++bgReq;
+      img.onload = function () {
+        if (req !== bgReq) return;
+        bgLast = name;
+        store('lastBackground', name);
+        showPicture(src, t.change);
+      };
+      img.src = src;
+    };
+    // The stored ones only at start; after that, those kept here (storage may not have caught up).
+    if (bgLast || bgDeck) pick(bgLast, bgDeck);
+    else if (G && G.storage) G.storage.get('lastBackground', function (err, last) {
+      G.storage.get('backgroundsLeft', function (err2, left) {
+        var deck = null;
+        try { deck = err2 || !left ? null : JSON.parse(left); } catch (e) { deck = null; }
+        pick(err ? null : last, deck);
+      });
+    });
+    else pick(null, null);
+  }
+  // A pack with no pictures: the picture fades out, leaving the plain dark background.
+  function clearPicture() {
+    bgReq++;
+    for (var i = 0; i < bgLayers.length; i++) { css(bgLayers[i], 'transition', 'opacity 1.1s ease-out'); bgLayers[i].style.opacity = 0; }
+    // Once faded, the old picture's drift stops, so nothing runs unseen; the next picture
+    // arrives like the first one, without the flash.
+    var req = bgReq;
+    setTimeout(function () {
+      if (req !== bgReq) return;
+      for (var i = 0; i < bgLayers.length; i++) bgLayers[i].firstChild.className = '';
+      bgCount = 0;
+    }, 1200);
+  }
+  // The new picture comes in over the old one: with the theme's change ('punch': from a
+  // slight zoom, with a flash), or a plain fade when motion is off. Its drift starts afresh,
+  // the other way from the last picture's.
+  function showPicture(src, change) {
+    var inc = bgLayers[1 - bgFront], out = bgLayers[bgFront], pic = inc.firstChild, flush;
+    var punch = change === 'punch' && prefs.motion !== 'off';
+    // A change still in progress is finished at once, so the layer about to be reused
+    // isn't pulled out from under a picture that is still fading in.
+    if (bgOutTimer) {
+      css(out, 'transition', 'none');
+      css(out, 'transform', 'none');
+      out.style.opacity = 1;
+    }
+    pic.style.backgroundImage = 'url(' + src + ')';
+    pic.className = bgCount % 2 ? 'b' : 'a';
+    css(pic, 'animation', 'none');
+    flush = pic.offsetWidth;
+    css(pic, 'animation', '');
+    inc.style.zIndex = 2; out.style.zIndex = 1;
+    css(inc, 'transition', 'none');
+    inc.style.opacity = 0;
+    css(inc, 'transform', punch ? 'scale(1.12)' : 'none');
+    flush = inc.offsetWidth;
+    if (punch) {
+      inc.style.webkitTransition = 'opacity .45s ease-out, -webkit-transform .8s cubic-bezier(.22,1,.36,1)';
+      inc.style.transition = 'opacity .45s ease-out, transform .8s cubic-bezier(.22,1,.36,1)';
+      css(inc, 'transform', 'scale(1)');
+      // No flash the first time, when there is no picture to flash over.
+      if (bgCount) {
+        css(bgFlash, 'transition', 'none');
+        bgFlash.style.opacity = 0.55;
+        flush = bgFlash.offsetWidth;
+        css(bgFlash, 'transition', 'opacity .6s ease-out');
+        bgFlash.style.opacity = 0;
+      }
+    } else css(inc, 'transition', 'opacity 1.1s ease-out');
+    inc.style.opacity = 1;
+    // Once covered, the old picture is put away and stops drifting.
+    clearTimeout(bgOutTimer);
+    bgOutTimer = setTimeout(function () { bgOutTimer = null; css(out, 'transition', 'none'); out.style.opacity = 0; out.firstChild.className = ''; }, 1200);
+    bgFront = 1 - bgFront; bgCount++;
+    return flush;
+  }
+  // Every 5 or 10 minutes, the next picture; it waits for the screen to be idle, so it
+  // never changes while you're choosing.
+  function bgSchedule() {
+    clearTimeout(bgTimer); bgDue = false;
+    if (!BG_EVERY[prefs.bg]) return;
+    bgTimer = setTimeout(function () { if (idle && !isCovered) background(); else bgDue = true; }, BG_EVERY[prefs.bg] * 60000);
+  }
+  function bgIdle() { bgMotion(); if (bgDue) background(); }
+
+  function inputTile(t) {
+    var box = document.createElement('div');
+    box.className = 'tile';
+    box.style.background = t.color;
+    var logo = document.createElement('div');
+    logo.className = 'logo';
+    var w = (TILE * t.w) + 'vh', s = SHAPES[t.logo];
+    if (s) {
+      var p = s.box.split(' ');
+      logo.innerHTML = '<svg viewBox="' + s.box + '" fill="#fff" aria-hidden="true"><path d="' + s.d + '"/></svg>';
+      logo.firstChild.style.width = w;
+      logo.firstChild.style.height = (TILE * t.w * (+p[3]) / (+p[2])) + 'vh';
+    } else {
+      var img = document.createElement('img');
+      img.alt = ''; img.style.width = w; img.src = t.logo;
+      logo.appendChild(img);
+    }
+    box.appendChild(logo);
+    return box;
+  }
+
+  // An input with no device set up for it: its kind over its number, e.g. HDMI over 3.
+  function portTile(kind, num) {
+    var box = document.createElement('div');
+    box.className = 'tile port';
+    box.innerHTML = '<div class="logo port"><small>' + kind + '</small><big>' + num + '</big></div>';
+    return box;
+  }
+
+  // The HDMI ports as last drawn, by number; the TV's other inputs (AV, Component, ...)
+  // as { id, key, title }, those the owner hid here too (not those hidden on the TV); and the name the TV gives each, by port number
+  // or input id. Other inputs pick a device like the ports do, kept under their input id.
+  var hdmiPorts = [], hdmiNames = {}, otherInputs = [];
+  // What Settings calls a port or input: HDMI 2, AV 1.
+  function portName(p) {
+    if (+p) return 'HDMI ' + p;
+    for (var i = 0; i < otherInputs.length; i++) if (otherInputs[i].id === p) return otherInputs[i].title;
+    return String(p);
+  }
+  // A port's setting as Inputs lists it: Auto, or the device picked for it.
+  function portNote(p) { return prefs.ports.hasOwnProperty(p) ? deviceName(portDevice(p)) : 'Auto'; }
+  // The device Automatic picks for a port: from its name on the TV, else the one first set up there.
+  function autoDevice(p) {
+    var name = hdmiNames[p] || '';
+    for (var i = 0; i < GUESS.length; i++) if (GUESS[i][0].test(name)) {
+      // A Switch 2 may give its name as plain (Nintendo) Switch: on the Switch 2's own port, it's that.
+      return /^\s*(nintendo ?)?switch\s*$/i.test(name) && START[p] === 'switch2' ? 'switch2' : GUESS[i][1];
+    }
+    return START[p] || 'empty';
+  }
+  // A port's device id, or 'empty'.
+  function portDevice(p) { return prefs.ports.hasOwnProperty(p) ? prefs.ports[p] : autoDevice(p); }
+
+  // What a TV input is: [kind, number, name], or null for the all-inputs entry.
+  function portOf(inp) {
+    // Glasshouse 0.176+ adds the device after a colon when one is named (hdmi2:playstation-4).
+    var m = /^([a-z]+)(\d*)(:.*)?$/.exec(inp.id || '');
+    if (!m || m[1] === 'allinputs') return null;
+    var kinds = { hdmi: 'HDMI', av: 'AV', comp: 'COMP', component: 'COMP', usb: 'USB' };
+    if (inp.tuner || m[1] === 'tv' || m[1] === 'atv' || m[1] === 'dtv') return ['LIVE', 'TV', 'Live TV'];
+    var kind = kinds[m[1]] || m[1].toUpperCase(), num = String(inp.port || m[2] || '');
+    var full = { HDMI: 'HDMI', AV: 'AV', COMP: 'Component', USB: 'USB' }[kind] || kind;
+    return [kind, num || '\u2022', full + (num ? ' ' + num : '')];
+  }
+
+  function appTile(app) {
+    var box = document.createElement('div');
+    box.className = 'tile';
+    if (app.icon) {
+      var img = document.createElement('img');
+      img.className = 'icon'; img.alt = '';
+      img.onerror = function () { letterTile(box, app.title); };
+      img.src = app.icon;
+      box.appendChild(img);
+    } else letterTile(box, app.title);
+    return box;
+  }
+  function letterTile(box, title) {
+    title = title || '?';
+    var h = 0;
+    for (var i = 0; i < title.length; i++) h = (h * 31 + title.charCodeAt(i)) % 9973;
+    box.style.background = TINTS[h % TINTS.length];
+    box.innerHTML = '<div class="blank"><b>' + esc(title.charAt(0).toUpperCase()) + '</b><small>' + esc(title) + '</small></div>';
+  }
+
+  // A row scrolls only when its chosen tile would leave the screen, keeping one tile of
+  // room beyond it, and always by whole tiles: the first tile in full view lines up with
+  // the row's title, with the one before it peeking out of the fade.
+  function placeRow(row, jump) {
+    var w = vh(PITCH), tile = vh(TILE);
+    // One tile's width is held back so a label at the end of a row clears the gear.
+    var room = window.innerWidth * (1 - 2 * 0.0583) - w - (zone === 'panel' && !pOpening ? vh(70) : 0);
+    var max = Math.ceil(Math.max(0, row.tiles.length * w - (w - tile) - room) / w - 0.001) * w;
+    var left = row.c * w, right = left + tile, x = row.x;
+    if (right + w > x + room) x = Math.ceil((right + w - room) / w - 0.001) * w;
+    if (left - w < x) x = left - w;
+    // With Settings open a row too long for the room left moves over just far enough to show
+    // its end beside the panel (unless Settings is pointing out one of its tiles).
+    if (zone === 'panel' && !pOpening && !peekKey) x = max;
+    row.x = Math.max(0, Math.min(Math.round(x / w) * w, max));
+    aim(row.mover, row.x, jump); aim(row.labMover, row.x, jump);
+  }
+
+  function placeColumn(jump) {
+    var h = vh(ROW_H), y = (r - ANCHOR_ROW) * h;
+    var max = Math.max(0, rows.length * h - document.getElementById('rows').clientHeight);
+    y = Math.max(0, Math.min(y, max));
+    aim(colMover, y, jump);
+    // Rows that slide up past the top of the window fade out, clear of the clock.
+    for (var i = 0; i < rows.length; i++) rows[i].gone = i * h < y - h * 0.3;
+    mark();
+  }
+
+  function setClass(el, c) { if (el.className !== c) el.className = c; }
+
+  // The chosen tile's name shows at once, or while stepping fast, once the steps stop for this long.
+  var LABEL_MS = 250, labelShown = false, labelTimer = null, labelKey = null;
+  function armLabel() {
+    var row = rows[r], t = row && row.tiles[row.c], key = t ? r + '|' + t.key : null;
+    if (key === labelKey) return;
+    labelKey = key;
+    clearTimeout(labelTimer);
+    labelShown = !!t && !fast;
+    if (t && !labelShown) labelTimer = setTimeout(function () { labelShown = true; mark(); }, LABEL_MS);
+  }
+
+  // A tile's look: chosen, its input missing, picked up to be moved, lit from Settings.
+  function tileClass(t, sel) {
+    return (sel ? 'sel' : '') + (t.kind === 'input' && !t.id ? ' na' : '') + (zone === 'arrange' && held === t.key ? ' held' : '') +
+      (zone === 'panel' && peekKey === t.key ? ' peek' : '');
+  }
+
+  function mark() {
+    armLabel();
+    // The rows answer the remote unless the gear or Settings have it. Once the pointer
+    // wanders off the chosen tile or the gear, nothing shows as chosen (strayed).
+    var off = strayed && (zone === 'rows' || zone === 'gear');
+    var active = (zone === 'rows' && !off) || zone === 'arrange';
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i];
+      for (var j = 0; j < row.tiles.length; j++) setClass(row.tiles[j].el, tileClass(row.tiles[j], j === row.c && !(off && zone === 'rows')));
+      // The name under the chosen tile; for an HDMI input, its port (the logo
+      // already says which device); for AV and Component their name (AV 1, Component 1),
+      // also when a device is set for one; none for Live TV, whose tile says it.
+      // A message instead, while there is one.
+      var t = row.tiles[row.c], here = i === r && active, said = !!(t && here && msg);
+      var name = t && (t.hdmi ? 'HDMI ' + t.hdmi : t.port ? t.port : t.plain ? '' : t.title);
+      var text = said ? msg : name && !(zone === 'arrange' && held) ? name : '';
+      setClass(row.lab, 'lab' + (text && here && (labelShown || said) ? ' on' : '') + (said ? ' msg' : ''));
+      setClass(row.el, 'row' + (here ? ' on' : '') + (row.gone ? ' gone' : ''));
+      if (!here) continue;
+      var max = (said ? 64 : 34) + 'vh';
+      if (row.lab.textContent !== text || row.lab.style.maxWidth !== max) { row.lab.style.maxWidth = max; row.lab.textContent = text; row.labW = 0; }
+      // Centred under the tile by its real width (measured once per name), but kept between
+      // the row title's edge and the right margin (CLEAR_L to CLEAR_R).
+      if (!row.labW && text) row.labW = row.lab.offsetWidth * 100 / window.innerHeight;
+      var w = row.labW, screen = window.innerWidth * 100 / window.innerHeight;
+      var shift = row.x * 100 / window.innerHeight - 0.0583 * screen;
+      var left = Math.max(shift + CLEAR_L * screen, Math.min(row.c * PITCH + TILE / 2 - w / 2, shift + CLEAR_R * screen - w)).toFixed(2) + 'vh';
+      if (row.lab.style.left !== left) row.lab.style.left = left;
+    }
+    setClass(gearEl, zone === 'gear' && !off ? 'sel' : zone === 'arrange' ? 'away' : '');
+    setClass(statusEl, zone === 'arrange' ? 'on' : '');
+    bodyClass('paneled', zone === 'panel' && !pOpening);
+    bodyClass('holding', zone === 'arrange' && !!held);
+    var ht = zone === 'arrange' && held && rows[r] && rows[r].tiles[rows[r].c];
+    if (zone === 'arrange') {
+      var html = '<b>Arranging tiles</b><i>OK</i>Pick up';
+      if (ht) {
+        var to = ht.kind !== 'app' ? '' : rows[r].name === 'Apps' && rowOn('System') ? 'd' : rows[r].name === 'System' && rowOn('Apps') ? 'u' : '';
+        html = '<b>Moving ' + esc(ht.title) + '</b><i>' + keyArrow('l') + keyArrow('r') + '</i>Move' +
+          (to ? '<i>' + keyArrow(to) + '</i>To ' + (to === 'd' ? 'System' : 'Apps') : '') + '<i>OK</i>Drop';
+      }
+      html += '<i>Back</i>' + (ht ? 'Cancel' : 'Done');
+      if (html !== lastStatus) { lastStatus = html; statusEl.innerHTML = html; }
+    }
+    grip(ht || null);
+  }
+  var lastStatus = '';
+  function keyArrow(w) {
+    return '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="' + CHEV[w] + '"/></svg>';
+  }
+
+  // Arrows beside the held tile, one for each way along its row it can move. Up and
+  // down to the other row are in the keys' line instead: arrows there would cover the row names.
+  var gripEl = document.createElement('div'), lastGrip = '';
+  gripEl.className = 'grip';
+  var CHEV = { l: 'M15 5l-7 7 7 7', r: 'M9 5l7 7-7 7', u: 'M5 15l7-7 7 7', d: 'M5 9l7 7 7-7' };
+  function grip(t) {
+    var html = '', row = rows[r];
+    if (t) {
+      var ways = (row.c > 0 ? 'l' : '') + (row.c < row.tiles.length - 1 ? 'r' : '');
+      for (var i = 0; i < ways.length; i++) {
+        var d = CHEV[ways.charAt(i)];
+        html += '<svg class="g' + ways.charAt(i) + '" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke-linecap="round" stroke-linejoin="round">' +
+          '<path stroke="rgba(0,0,0,.55)" stroke-width="4.4" d="' + d + '"/><path stroke="#f4f1ec" stroke-width="2.4" d="' + d + '"/></svg>';
+      }
+      if (gripEl.parentNode !== t.el) t.el.appendChild(gripEl);
+    } else if (gripEl.parentNode) gripEl.parentNode.removeChild(gripEl);
+    if (html !== lastGrip) { lastGrip = html; gripEl.innerHTML = html; }
+  }
+
+  // Selects a tile. From the keys or the wheel the rows glide to it; from the
+  // pointer nothing moves, so a row never slides away under the pointer.
+  function choose(ri, ci, byPointer) {
+    if (!rows.length) return;
+    var was = rows[r] ? r + ':' + rows[r].c + zone : '';
+    r = Math.max(0, Math.min(rows.length - 1, ri));
+    var row = rows[r];
+    row.c = Math.max(0, Math.min(row.tiles.length - 1, ci));
+    var t = row.tiles[row.c];
+    if (zone !== 'arrange') zone = 'rows';
+    strayed = false;
+    if (t && prefs.pos[row.name] !== t.key) { prefs.pos[row.name] = t.key; savePrefs(); }
+    if (r + ':' + row.c + zone !== was) sfx(byPointer ? 'hover' : 'move');
+    if (byPointer) mark(); else { placeRow(row); placeColumn(); }
+  }
+
+  function open() {
+    var row = rows[r], t = row && row.tiles[row.c];
+    if (!t) return;
+    if (!t.id) { say(t.title + ' not found. Is it on?'); return; }
+    sfx('open');
+    t.el.className = tileClass(t, true) + ' press';
+    store('lastTile', t.key);
+    // Counted for Most used, which re-sorts once a day, so nothing moves now.
+    prefs.uses[t.key] = (prefs.uses[t.key] || 0) + 1;
+    savePrefs(true);
+    setTimeout(function () {
+      G.open(t.kind, t.id, function (err) { say(err ? 'Couldn’t open ' + t.title : ''); });
+    }, 160);
+  }
+
+  function addRow(name) {
+    var el = document.createElement('div');
+    el.className = 'row';
+    el.style.webkitAnimationDelay = el.style.animationDelay = (0.12 + rows.length * 0.08) + 's';
+    var h = document.createElement('h2');
+    h.textContent = name.toUpperCase();
+    var track = document.createElement('div'), strip = document.createElement('div');
+    track.className = 'track'; strip.className = 'strip';
+    track.appendChild(strip);
+    // The name glides with the tiles but outside their fade.
+    var labs = document.createElement('div'), lab = document.createElement('div');
+    labs.className = 'labs'; lab.className = 'lab';
+    labs.appendChild(lab);
+    el.appendChild(h); el.appendChild(track); el.appendChild(labs);
+    var row = { name: name, el: el, strip: strip, lab: lab, tiles: [], c: 0, x: 0, index: rows.length,
+      mover: mover(strip, false), labMover: mover(labs, false) };
+    rows.push(row);
+    column.appendChild(el);
+    return row;
+  }
+
+  function addTile(row, tile, content) {
+    var a = document.createElement('a');
+    a.style.left = (row.tiles.length * PITCH) + 'vh';
+    a.appendChild(content);
+    a.tileRow = row.index; a.tileCol = row.tiles.length;
+    // Clicked: opens it; while arranging, picks it up or puts the one held down.
+    a.onclick = function (e) {
+      if (wake() || zone === 'panel') return;
+      if (zone === 'arrange' && held) { held = null; mark(); return; }
+      // A tile half in the fade at either side is brought into view first. A second click near
+      // the same spot within a few seconds opens that tile, even though the row has slid another
+      // under the pointer (the Magic Remote's pointer jitters, so near is enough). Only while it's
+      // still the chosen tile: arrow keys in between choose another.
+      var near = window.innerWidth * 0.03, cur = rows[r] && rows[r].tiles[rows[r].c];
+      if (bringing && cur && cur.key === bringing && +new Date() - bringAt[2] < 5000 &&
+          Math.abs(e.clientX - bringAt[0]) < near && Math.abs(e.clientY - bringAt[1]) < near) {
+        var k = bringing; bringing = null;
+        if (zone === 'arrange') pickUp(k); else open();
+        return;
+      }
+      bringing = null;
+      var tb = a.getBoundingClientRect(), sw = window.innerWidth;
+      if (tb.left < CLEAR_L * sw - 1 || tb.right > CLEAR_R * sw + 1) {
+        choose(a.tileRow, a.tileCol); bringing = tile.key; bringAt = [e.clientX, e.clientY, +new Date()]; return;
+      }
+      choose(a.tileRow, a.tileCol, true);
+      if (zone === 'arrange') pickUp(tile.key); else open();
+    };
+    tile.el = a;
+    row.tiles.push(tile);
+    row.strip.appendChild(a);
+  }
+
+  var colMover = mover(column, true);
+
+  function draw(cat) {
+    var first = !rows.length;
+    var keep = rows.length ? rows[r].tiles[rows[r].c] && rows[r].tiles[rows[r].c].key : wanted;
+    column.innerHTML = '';
+    rows = []; movers = [colMover, pMover];
+    var i, j, inputs = (cat && cat.inputs) || [], apps = (cat && cat.apps) || [];
+    var lists = { Inputs: [], Apps: [], System: [] }, hid = { Inputs: [], Apps: [], System: [] };
+    hiddenCount = 0;
+    catalog = { Inputs: [], Apps: [], System: [] };
+    // sig: what the tile's look is made from; make: builds it, only when it changed.
+    function add(name, tile, sig, make) {
+      if (has(prefs.hidden, tile.key)) { hid[name].push({ key: tile.key, title: tile.title, hidden: true }); hiddenCount++; return; }
+      tile.n = lists[name].length;
+      lists[name].push({ tile: tile, content: reuse(tile.key, sig, make) });
+    }
+    // The HDMI ports: those the TV lists, and any it doesn't that still have a device
+    // (its tile then says it can't be found), or that the owner set, even to Empty, so
+    // Settings keeps listing them. Each shows its device, or its number when it
+    // has none; they go in number order.
+    var hdmiAt = {}, p, dev, inp, what;
+    hdmiPorts = []; hdmiNames = {}; otherInputs = [];
+    for (j = 0; j < inputs.length; j++) {
+      what = portOf(inputs[j]); p = +inputs[j].port;
+      if (what && what[0] === 'HDMI' && p && !hdmiAt[p]) { hdmiAt[p] = inputs[j]; hdmiPorts.push(p); hdmiNames[p] = inputs[j].title || ''; }
+    }
+    var more = [START, prefs.ports];
+    for (i = 0; i < more.length; i++) for (p in more[i])
+      if (more[i].hasOwnProperty(p) && +p && !hdmiAt[p] && !has(hdmiPorts, +p) && (more[i] === prefs.ports || portDevice(+p) !== 'empty')) hdmiPorts.push(+p);
+    hdmiPorts.sort(function (x, y) { return x - y; });
+    for (j = 0; j < hdmiPorts.length; j++) {
+      p = hdmiPorts[j]; inp = hdmiAt[p]; dev = DEVICE[portDevice(p)];
+      if (dev) add('Inputs', { kind: 'input', id: inp ? inp.id : null, title: dev.name, key: 'input:' + p, hdmi: p }, 'in|' + dev.id, function () { return inputTile(dev); });
+      else if (inp && !inp.hidden) add('Inputs', { kind: 'input', id: inp.id, title: 'HDMI ' + p, key: 'input:' + p, plain: true, hdmi: p },
+        'HDMI|' + p, function () { return portTile('HDMI', String(p)); });
+    }
+    // Every other input the TV has, unless the owner hid it: AV, then Component, then
+    // the rest, each in number order.
+    var KINDS = { AV: 1, COMP: 2 }, others = inputs.slice().sort(function (x, y) {
+      var a = portOf(x) || ['', ''], b = portOf(y) || ['', ''];
+      return ((KINDS[a[0]] || 3) - (KINDS[b[0]] || 3)) || ((+a[1] || 0) - (+b[1] || 0)) || (inputs.indexOf(x) - inputs.indexOf(y));
+    });
+    for (j = 0; j < others.length; j++) {
+      inp = others[j]; what = portOf(inp);
+      if (!what || inp.hidden || hdmiAt[+inp.port] === inp) continue;
+      var other = what[0] !== 'HDMI' && what[0] !== 'LIVE';
+      dev = null;
+      if (other) {
+        otherInputs.push({ id: inp.id, key: 'input:' + inp.id, title: what[2] });
+        hdmiNames[inp.id] = inp.title || '';
+        dev = DEVICE[portDevice(inp.id)];
+      }
+      if (dev) add('Inputs', { kind: 'input', id: inp.id, title: dev.name, key: 'input:' + inp.id, port: what[2] }, 'in|' + dev.id, function () { return inputTile(dev); });
+      else add('Inputs', { kind: 'input', id: inp.id, title: what[2], key: 'input:' + inp.id, plain: true,
+        hdmi: what[0] === 'HDMI' ? +what[1] : 0, port: other ? what[2] : '' }, what.join('|'), function () { return portTile(what[0], what[1]); });
+    }
+    // Apps hidden on the dashboard are left out; those in More apps come after the rest of their row.
+    for (var pass = 0; pass < 2; pass++) {
+      for (j = 0; j < apps.length; j++) {
+        var app = apps[j];
+        if (app.hidden || !!app.folder !== (pass === 1)) continue;
+        var where = prefs.moved[app.id] === 'System' || prefs.moved[app.id] === 'Apps' ? prefs.moved[app.id] : SYSTEM.test(app.id) ? 'System' : 'Apps';
+        add(where, { kind: 'app', id: app.id, title: app.title, key: 'app:' + app.id, row: where }, (app.icon || '') + '|' + app.title, function () { return appTile(app); });
+      }
+    }
+    // Your order: each row as arranged; tiles not arranged yet follow (those moved
+    // to the front first), A to Z, or for inputs in the order above. Inputs always
+    // keep Your order.
+    // Most used follows a snapshot of the counts taken once a day, so tiles
+    // never shift while someone is aiming at them.
+    if (prefs.sort === 'used' && prefs.usedOrder.day !== today()) {
+      var counted = [];
+      for (var key in prefs.uses) if (prefs.uses.hasOwnProperty(key)) counted.push(key);
+      counted.sort(function (x, y) { return prefs.uses[y] - prefs.uses[x]; });
+      prefs.usedOrder = { day: today(), keys: counted };
+      savePrefs();
+    }
+    function rank(t) { var i = prefs.pinned.indexOf(t.key); return i === -1 ? 1e6 : i; }
+    function used(t) { var i = prefs.usedOrder.keys.indexOf(t.key); return i === -1 ? 1e6 : i; }
+    function byName(x, y) { var a = (x.title || '').toLowerCase(), b = (y.title || '').toLowerCase(); return a < b ? -1 : a > b ? 1 : 0; }
+    function arranged(arr, t) { var i = arr.indexOf(t.key); return i === -1 ? 1e6 : i; }
+    for (i = 0; i < ROW_NAMES.length; i++) {
+      var list = lists[ROW_NAMES[i]], ins = ROW_NAMES[i] === 'Inputs', how = ins ? 'own' : prefs.sort, mine = prefs.order[ROW_NAMES[i]] || [];
+      list.sort(function (x, y) {
+        if (how === 'own') return (arranged(mine, x.tile) - arranged(mine, y.tile)) || (rank(x.tile) - rank(y.tile)) ||
+          (ins ? 0 : byName(x.tile, y.tile)) || (x.tile.n - y.tile.n);
+        return (how === 'used' ? used(x.tile) - used(y.tile) : byName(x.tile, y.tile)) || (x.tile.n - y.tile.n);
+      });
+      // Show/Hide lists each row as it stands on screen, its hidden tiles after, A to Z.
+      for (j = 0; j < list.length; j++) catalog[ROW_NAMES[i]].push({ key: list[j].tile.key, title: list[j].tile.title, hidden: false });
+      catalog[ROW_NAMES[i]] = catalog[ROW_NAMES[i]].concat(hid[ROW_NAMES[i]].sort(byName));
+      if (!list.length || !rowOn(ROW_NAMES[i])) continue;
+      var row = addRow(ROW_NAMES[i]);
+      if (!first) row.el.style.webkitAnimation = row.el.style.animation = 'none';
+      for (j = 0; j < list.length; j++) addTile(row, list[j].tile, list[j].content);
+    }
+    // Each row back where it was; the chosen row is the one holding the tile
+    // chosen last (or opened last).
+    var sr = 0, kept = -1;
+    for (i = 0; i < rows.length; i++) {
+      rows[i].c = 0; kept = -1;
+      for (j = 0; j < rows[i].tiles.length; j++) {
+        if (rows[i].tiles[j].key === prefs.pos[rows[i].name]) rows[i].c = j;
+        if (rows[i].tiles[j].key === keep) { sr = i; kept = j; }
+      }
+      if (kept !== -1) rows[i].c = kept;
+    }
+    for (i = 0; i < rows.length; i++) placeRow(rows[i], true);
+    r = sr;
+    // Nothing left to show: the remote goes to the gear, the way back.
+    if (!rows.length && zone !== 'panel') { zone = 'gear'; held = null; bodyClass('arranging', false); }
+    placeColumn(true);
+  }
+  // Each tile's look, kept between rebuilds so its picture isn't loaded and drawn again.
+  var looks = {};
+  function reuse(key, sig, make) {
+    var l = looks[key];
+    if (!l || l.sig !== sig) l = looks[key] = { sig: sig, el: make() };
+    return l.el;
+  }
+
+  // Built again from the catalogue last read, after a setting changes. Tiles that
+  // were on screen slide from where they were to where they are now.
+  var SLIDE = '.26s cubic-bezier(.22,1,.36,1)', slideTimer = null;
+  function slide(el, how) {
+    el.style.webkitTransition = how ? '-webkit-transform ' + how : '';
+    el.style.transition = how ? 'transform ' + how : '';
+  }
+  function redraw() {
+    var was = {}, moved = [], i, j, t, b;
+    for (i = 0; i < rows.length; i++) for (j = 0; j < rows[i].tiles.length; j++) {
+      t = rows[i].tiles[j]; b = t.el.getBoundingClientRect(); was[t.key] = [b.left, b.top];
+    }
+    lastCat = shape(catObj);
+    draw(catObj);
+    for (i = 0; i < rows.length; i++) for (j = 0; j < rows[i].tiles.length; j++) {
+      t = rows[i].tiles[j];
+      var p = was[t.key];
+      if (!p) continue;
+      b = t.el.getBoundingClientRect();
+      if (Math.abs(p[0] - b.left) < 1 && Math.abs(p[1] - b.top) < 1) continue;
+      slide(t.el, '');
+      put(t.el, p[0] - b.left, p[1] - b.top);
+      moved.push(t.el);
+    }
+    if (!moved.length) return;
+    var flush = document.body.offsetWidth;
+    for (i = 0; i < moved.length; i++) { slide(moved[i], SLIDE); put(moved[i], 0, 0); }
+    clearTimeout(slideTimer);
+    slideTimer = setTimeout(function () {
+      for (var k = 0; k < moved.length; k++) { slide(moved[k], ''); moved[k].style.webkitTransform = moved[k].style.transform = ''; }
+    }, 320);
+    return flush;
+  }
+
+  // What the rows are built from. Whether a device is switched on is left out, so
+  // a device turning on or off never rebuilds the rows.
+  function shape(cat) {
+    var c = JSON.parse(JSON.stringify(cat || {}));
+    for (var i = 0; c.inputs && i < c.inputs.length; i++) delete c.inputs[i].unused;
+    return JSON.stringify(c) + '|' + prefsRev + '|' + (prefs.sort === 'used' ? today() : '');
+  }
+
+  var lastCat = '';
+  function load() {
+    if (!G) { draw(null); return; }
+    G.catalogue(function (err, cat) {
+      if (err) { if (!rows.length) draw(null); return setTimeout(load, 2000); }
+      catObj = cat;
+      var sig = shape(cat);
+      if (sig === lastCat && rows.length) return;
+      lastCat = sig;
+      draw(cat);
+    });
+  }
+
+  var lastClock = '';
+  function clock() {
+    var d = new Date(), h = d.getHours(), m = ('0' + d.getMinutes()).slice(-2);
+    var ap = h < 12 ? 'AM' : 'PM';
+    h = h % 12 || 12;
+    var html = h + ':' + m + '<small>' + ap + '</small>';
+    if (html !== lastClock) { lastClock = html; document.getElementById('clock').innerHTML = html; }
+  }
+
+  // ---- Weather ----
+  var WMO = { 0: 'Clear', 1: 'Mostly clear', 2: 'Partly cloudy', 3: 'Cloudy', 45: 'Fog', 48: 'Freezing fog',
+    51: 'Light drizzle', 53: 'Drizzle', 55: 'Heavy drizzle', 56: 'Freezing drizzle', 57: 'Freezing drizzle',
+    61: 'Light rain', 63: 'Rain', 65: 'Heavy rain', 66: 'Freezing rain', 67: 'Freezing rain',
+    71: 'Light snow', 73: 'Snow', 75: 'Heavy snow', 77: 'Snow grains', 80: 'Showers', 81: 'Showers', 82: 'Heavy showers',
+    85: 'Snow showers', 86: 'Heavy snow showers', 95: 'Thunderstorms', 96: 'Thunderstorms, hail', 99: 'Thunderstorms, hail' };
+  var meteo = null, meteoAt = 0, meteoFailedAt = 0, meteoPlain = false;
+
+  function deg(n) { return Math.round(n) + '\u00b0'; }
+  function esc(s) { return String(s).replace(/[&<>]/g, function (c) { return c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;'; }); }
+
+  // Weather icons: Lucide's (lucide.dev, ISC licence, (c) Lucide Icons and Contributors),
+  // drawn in white lines on a 24-unit grid. The Nest dial below is ours, in the same style.
+  var RAIN_CLOUD = '<path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/>';
+  var ICONS = {
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
+    moon: '<path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/>',
+    partsun: '<path d="M12 2v2M4.93 4.93l1.41 1.41M20 12h2M19.07 4.93l-1.41 1.41M15.947 12.65a4 4 0 0 0-5.925-4.128M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6"/>',
+    partmoon: '<path d="M13 16a3 3 0 0 1 0 6H7a5 5 0 1 1 4.9-6z"/><path d="M18.376 14.512a6 6 0 0 0 3.461-4.127c.148-.625-.659-.97-1.248-.714a4 4 0 0 1-5.259-5.26c.255-.589-.09-1.395-.716-1.248a6 6 0 0 0-4.594 5.36"/>',
+    cloud: '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9"/>',
+    rain: RAIN_CLOUD + '<path d="M16 14v6M8 14v6M12 16v6"/>',
+    snow: RAIN_CLOUD + '<path d="M8 15h.01M8 19h.01M12 17h.01M12 21h.01M16 15h.01M16 19h.01"/>',
+    storm: '<path d="M6 16.326A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 .5 8.973"/><path d="m13 12-3 5h4l-3 5"/>',
+    fog: RAIN_CLOUD + '<path d="M16 17H7M17 21H9"/>',
+    // The Google Home icon, as downloaded: filled in four near-whites, so it draws without
+    // the badge's lines, and is moved from its 32-unit grid onto this 24-unit one, cropped
+    // to its shape.
+    home: '<g stroke="none" transform="translate(-2.15 -2.15) scale(.885)">' +
+      '<path d="M16.6,3.1539a2.59,2.59,0,0,1,1.2641.6119l10.333,10.401a2.6022,2.6022,0,0,1,.7563,1.8226L28.98,21.98,29,26.3888A2.5983,2.5983,0,0,1,26.405,29H24.6V17L16.6,9Z" fill="#F3F4F6"/><path d="M15.4,3.1539a2.59,2.59,0,0,0-1.2839.6119L3.7831,14.1668a2.6022,2.6022,0,0,0-.7563,1.8226L3,21.1315,7.98,16.1515,15.4,8.7315Z" fill="#F1F3F5"/><path d="M7.4,24V18.4285L3.02,22.8085,3,26.3888A2.5983,2.5983,0,0,0,5.595,29H7.4Z" fill="#E5E7EB"/><rect fill="#EFF1F3" height="5" width="14.8" x="8.6" y="24"/></g>'
+  };
+  var DROP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#9fd0ff" d="M12 2.5c-3.5 5-6.5 8.6-6.5 12a6.5 6.5 0 0 0 13 0c0-3.4-3-7-6.5-12z"/></svg>';
+  // ---- Icon choices (Settings, Icons) ----
+  // The first of each list is the default, drawn as before; the rest are solid sets, in white:
+  // Phosphor (MIT), Material Symbols (Apache 2.0), Material Design Icons (Apache 2.0) and
+  // Simple Icons (CC0), as credited in CREDITS.md. vb is each one's viewBox, cropped to its
+  // shape for the Nest and the gear.
+  var WX_SETS = [{ id: 'lucide', name: 'Lucide' },
+    { id: 'phosphor', name: 'Phosphor', vb: '0 0 256 256', icons: {
+      sun: '<path d="M120,40V16a8,8,0,0,1,16,0V40a8,8,0,0,1-16,0Zm8,24a64,64,0,1,0,64,64A64.07,64.07,0,0,0,128,64ZM58.34,69.66A8,8,0,0,0,69.66,58.34l-16-16A8,8,0,0,0,42.34,53.66Zm0,116.68-16,16a8,8,0,0,0,11.32,11.32l16-16a8,8,0,0,0-11.32-11.32ZM192,72a8,8,0,0,0,5.66-2.34l16-16a8,8,0,0,0-11.32-11.32l-16,16A8,8,0,0,0,192,72Zm5.66,114.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32-11.32ZM48,128a8,8,0,0,0-8-8H16a8,8,0,0,0,0,16H40A8,8,0,0,0,48,128Zm80,80a8,8,0,0,0-8,8v24a8,8,0,0,0,16,0V216A8,8,0,0,0,128,208Zm112-88H216a8,8,0,0,0,0,16h24a8,8,0,0,0,0-16Z"/>',
+      moon: '<path d="M235.54,150.21a104.84,104.84,0,0,1-37,52.91A104,104,0,0,1,32,120,103.09,103.09,0,0,1,52.88,57.48a104.84,104.84,0,0,1,52.91-37,8,8,0,0,1,10,10,88.08,88.08,0,0,0,109.8,109.8,8,8,0,0,1,10,10Z"/>',
+      partsun: '<path d="M164,72a76.2,76.2,0,0,0-20.26,2.73,55.63,55.63,0,0,0-9.41-11.54l9.51-13.57a8,8,0,1,0-13.11-9.18L121.22,54A55.9,55.9,0,0,0,96,48c-.59,0-1.16,0-1.74,0L91.37,31.71a8,8,0,1,0-15.75,2.77L78.5,50.82A56.1,56.1,0,0,0,55.23,65.67L41.61,56.14a8,8,0,1,0-9.17,13.11L46,78.77A55.55,55.55,0,0,0,40,104c0,.57,0,1.15,0,1.72L23.71,108.6a8,8,0,0,0,1.38,15.88,8.24,8.24,0,0,0,1.39-.12l16.32-2.88a55.74,55.74,0,0,0,5.86,12.42A52,52,0,0,0,84,224h80a76,76,0,0,0,0-152ZM92.92,120.76a52.14,52.14,0,0,0-31,4.17,40,40,0,0,1,66.62-44.17A76.26,76.26,0,0,0,92.92,120.76Z"/>',
+      partmoon: '<path d="M172,72a76.35,76.35,0,0,0-12.36,1A71.93,71.93,0,0,0,104.17,9.83a8,8,0,0,0-9.59,9.58A56.05,56.05,0,0,1,40,88a56.45,56.45,0,0,1-12.59-1.42,8,8,0,0,0-9.59,9.59,72.22,72.22,0,0,0,32.29,45.06A52,52,0,0,0,92,224h80a76,76,0,0,0,0-152ZM37.37,104c.87,0,1.75,0,2.63,0a72.08,72.08,0,0,0,72-72c0-.89,0-1.78,0-2.67a55.64,55.64,0,0,1,32,48.05A76.4,76.4,0,0,0,101,120.78a52.38,52.38,0,0,0-9-.78,51.69,51.69,0,0,0-30,9.59A56.22,56.22,0,0,1,37.37,104Z"/>',
+      cloud: '<path d="M160.06,40A88.1,88.1,0,0,0,81.29,88.67h0A87.48,87.48,0,0,0,72,127.73,8.18,8.18,0,0,1,64.57,136,8,8,0,0,1,56,128a103.66,103.66,0,0,1,5.34-32.92,4,4,0,0,0-4.75-5.18A64.09,64.09,0,0,0,8,152c0,35.19,29.75,64,65,64H160a88.09,88.09,0,0,0,87.93-91.48C246.11,77.54,207.07,40,160.06,40Z"/>',
+      rain: '<path d="M158.66,196.44l-32,48a8,8,0,1,1-13.32-8.88l32-48a8,8,0,0,1,13.32,8.88ZM231.87,87.55a76,76,0,0,0-151.78.73A8.18,8.18,0,0,1,72,96l-.6,0A8.14,8.14,0,0,1,64,87.39a92.48,92.48,0,0,1,2.33-16.51,4,4,0,0,0-5-4.78A52.09,52.09,0,0,0,24,116.36C24.2,145.07,48.12,168,76.84,168h36.21L89.34,203.56a8,8,0,0,0,13.32,8.88L132.28,168H156A76.08,76.08,0,0,0,231.87,87.55Z"/>',
+      snow: '<path d="M88,196a12,12,0,1,1-12-12A12,12,0,0,1,88,196Zm28,4a12,12,0,1,0,12,12A12,12,0,0,0,116,200Zm48-16a12,12,0,1,0,12,12A12,12,0,0,0,164,184ZM68,224a12,12,0,1,0,12,12A12,12,0,0,0,68,224Zm88,0a12,12,0,1,0,12,12A12,12,0,0,0,156,224ZM231.87,87.55a76,76,0,0,0-151.78.73A8.18,8.18,0,0,1,72,96l-.6,0A8.14,8.14,0,0,1,64,87.39a92.48,92.48,0,0,1,2.33-16.51,4,4,0,0,0-5-4.78A52.09,52.09,0,0,0,24,116.36C24.2,145.07,48.12,168,76.84,168H156A76.08,76.08,0,0,0,231.87,87.55Z"/>',
+      storm: '<path d="M156,168H132.53l-14.4,24H144a8,8,0,0,1,6.86,12.12l-24,40a8,8,0,0,1-13.72-8.24L129.87,208H104a8,8,0,0,1-6.86-12.12L113.87,168h-37C48.12,168,24.2,145.07,24,116.36A52.09,52.09,0,0,1,61.35,66.1a4,4,0,0,1,5,4.78A92.48,92.48,0,0,0,64,87.39,8.14,8.14,0,0,0,71.41,96l.6,0a8.18,8.18,0,0,0,8.08-7.72A76,76,0,1,1,156,168Z"/>',
+      fog: '<path d="M168,232a8,8,0,0,1-8,8H104a8,8,0,0,1,0-16h56A8,8,0,0,1,168,232Zm-40-32a8,8,0,0,0-8-8H72a8,8,0,0,0,0,16h48A8,8,0,0,0,128,200Zm56-8H160a8,8,0,0,0,0,16h24a8,8,0,0,0,0-16Zm47.87-96.45a76,76,0,0,0-151.78.73A8.18,8.18,0,0,1,72,104l-.6,0A8.14,8.14,0,0,1,64,95.39a92.48,92.48,0,0,1,2.33-16.51,4,4,0,0,0-5-4.78A52.09,52.09,0,0,0,24,124.36C24.2,153.07,48.12,176,76.84,176H156A76.08,76.08,0,0,0,231.87,95.55Z"/>'
+    } },
+    { id: 'material', name: 'Material Symbols', vb: '0 -960 960 960', icons: {
+      sun: '<path d="M480-760q-17 0-28.5-11.5T440-800v-80q0-17 11.5-28.5T480-920q17 0 28.5 11.5T520-880v80q0 17-11.5 28.5T480-760Zm198 82q-11-11-11-27.5t11-28.5l56-57q12-12 28.5-12t28.5 12q11 11 11 28t-11 28l-57 57q-11 11-28 11t-28-11Zm122 238q-17 0-28.5-11.5T760-480q0-17 11.5-28.5T800-520h80q17 0 28.5 11.5T920-480q0 17-11.5 28.5T880-440h-80ZM480-40q-17 0-28.5-11.5T440-80v-80q0-17 11.5-28.5T480-200q17 0 28.5 11.5T520-160v80q0 17-11.5 28.5T480-40ZM226-678l-57-56q-12-12-12-29t12-28q11-11 28-11t28 11l57 57q11 11 11 28t-11 28q-12 11-28 11t-28-11Zm508 509-56-57q-11-12-11-28.5t11-27.5q11-11 27.5-11t28.5 11l57 56q12 11 11.5 28T791-169q-12 12-29 12t-28-12ZM80-440q-17 0-28.5-11.5T40-480q0-17 11.5-28.5T80-520h80q17 0 28.5 11.5T200-480q0 17-11.5 28.5T160-440H80Zm89 271q-11-11-11-28t11-28l57-57q11-11 27.5-11t28.5 11q12 12 12 28.5T282-225l-56 56q-12 12-29 12t-28-12Zm311-71q-100 0-170-70t-70-170q0-100 70-170t170-70q100 0 170 70t70 170q0 100-70 170t-170 70Z"/>',
+      moon: '<path d="M524-40q-84 0-157.5-32t-128-86.5Q184-213 152-286.5T120-444q0-146 93-257.5T450-840q-18 99 11 193.5T561-481q71 71 165.5 100T920-370q-26 144-138 237T524-40Z"/>',
+      partsun: '<path d="m734-169-56-57q-11-12-11-28.5t11-27.5q11-11 27.5-11t28.5 11l57 56q12 12 12 28.5T791-169q-12 12-28.5 12T734-169Zm-494 9q-66 0-113-47T80-320q0-66 47-113t113-47q48 0 88.5 26t58.5 71l10 23h24q42 0 70.5 29t28.5 71q0 42-29 71t-71 29H240Zm359-112q-4-63-45.5-109T449-438q-31-54-83.5-85.5T250-560q26-73 89-116.5T480-720q100 0 170 70t70 170q0 65-32 120.5T599-272Zm201-168q-17 0-28.5-11.5T760-480q0-17 11.5-28.5T800-520h80q17 0 28.5 11.5T920-480q0 17-11.5 28.5T880-440h-80ZM226-678l-57-57q-11-11-11-28t11-28q12-12 28.5-12t28.5 12l56 57q11 12 11 28.5T282-678q-11 11-28 11t-28-11Zm452 0q-11-11-11-27.5t11-28.5l56-57q12-12 28.5-12t28.5 12q11 11 11 28t-11 28l-57 57q-11 11-28 11t-28-11Zm-198-82q-17 0-28.5-11.5T440-800v-80q0-17 11.5-28.5T480-920q17 0 28.5 11.5T520-880v80q0 17-11.5 28.5T480-760Z"/>',
+      partmoon: '<path d="M240-400q48 0 88 26t59 71l10 23h25q42 0 70 29.5t28 70.5q0 42-29 71t-71 29H240q-66 0-113-47T80-240q0-67 47-113.5T240-400Zm321-81q60 60 138.5 90.5T863-366q11-1 19.5 3t14.5 12q6 8 8 17t-1 19q-35 121-140.5 197T533-40q32-26 49.5-62.5T600-180q0-68-42.5-117.5T449-357q-32-57-87.5-90T240-480q-32 0-62.5 8T120-448q2-131 76.5-232T394-822q10-3 19.5-1t17.5 8q8 6 12.5 14.5T447-781q-5 86 24 162.5T561-481Z"/>',
+      cloud: '<path d="M260-160q-91 0-155.5-63T40-377q0-78 47-139t123-78q25-92 100-149t170-57q117 0 198.5 81.5T760-520q69 8 114.5 59.5T920-340q0 75-52.5 127.5T740-160H260Z"/>',
+      rain: '<path d="M558-84q-15 8-30.5 2.5T504-102l-60-120q-8-15-2.5-30.5T462-276q15-8 30.5-2.5T516-258l60 120q8 15 2.5 30.5T558-84Zm240 0q-15 8-30.5 2.5T744-102l-60-120q-8-15-2.5-30.5T702-276q15-8 30.5-2.5T756-258l60 120q8 15 2.5 30.5T798-84Zm-480 0q-15 8-30.5 2.5T264-102l-60-120q-8-15-2.5-30.5T222-276q15-8 30.5-2.5T276-258l60 120q8 15 2.5 30.5T318-84Zm-18-236q-91 0-155.5-64.5T80-540q0-83 55-145t136-73q32-57 87.5-89.5T480-880q90 0 156.5 57.5T717-679q69 6 116 57t47 122q0 75-52.5 127.5T700-320H300Z"/>',
+      snow: '<path d="M260-200q-21 0-35.5-14.5T210-250q0-21 14.5-35.5T260-300q21 0 35.5 14.5T310-250q0 21-14.5 35.5T260-200ZM380-80q-21 0-35.5-14.5T330-130q0-21 14.5-35.5T380-180q21 0 35.5 14.5T430-130q0 21-14.5 35.5T380-80Zm120-120q-21 0-35.5-14.5T450-250q0-21 14.5-35.5T500-300q21 0 35.5 14.5T550-250q0 21-14.5 35.5T500-200Zm240 0q-21 0-35.5-14.5T690-250q0-21 14.5-35.5T740-300q21 0 35.5 14.5T790-250q0 21-14.5 35.5T740-200ZM620-80q-21 0-35.5-14.5T570-130q0-21 14.5-35.5T620-180q21 0 35.5 14.5T670-130q0 21-14.5 35.5T620-80ZM300-360q-91 0-155.5-64.5T80-580q0-83 55-145t136-73q32-57 87.5-89.5T480-920q90 0 156.5 57.5T717-719q69 6 116 57t47 122q0 75-52.5 127.5T700-360H300Z"/>',
+      storm: '<path d="m520-66 36-41-34-17q-17-9-21-28t9-34l70-80q5-7 13.5-10.5T610-280q26 0 36.5 23t-6.5 43l-36 41 34 17q17 9 21 28t-9 34l-70 80q-5 7-13.5 10.5T550 0q-26 0-36.5-23t6.5-43Zm-240 0 36-41-34-17q-17-9-21-28t9-34l70-80q5-7 13.5-10.5T370-280q26 0 36.5 23t-6.5 43l-36 41 34 17q17 9 21 28t-9 34l-70 80q-5 7-13.5 10.5T310 0q-26 0-36.5-23t6.5-43Zm20-254q-91 0-155.5-64.5T80-540q0-83 55-145t136-73q32-57 87.5-89.5T480-880q90 0 156.5 57.5T717-679q69 6 116 57t47 122q0 75-52.5 127.5T700-320H300Z"/>',
+      fog: '<path d="M720-200q-17 0-28.5-11.5T680-240q0-17 11.5-28.5T720-280q17 0 28.5 11.5T760-240q0 17-11.5 28.5T720-200ZM280-80q-17 0-28.5-11.5T240-120q0-17 11.5-28.5T280-160q17 0 28.5 11.5T320-120q0 17-11.5 28.5T280-80Zm-40-120q-17 0-28.5-11.5T200-240q0-17 11.5-28.5T240-280h360q17 0 28.5 11.5T640-240q0 17-11.5 28.5T600-200H240ZM400-80q-17 0-28.5-11.5T360-120q0-17 11.5-28.5T400-160h280q17 0 28.5 11.5T720-120q0 17-11.5 28.5T680-80H400ZM300-320q-91 0-155.5-64.5T80-540q0-83 55-145t136-73q32-57 87.5-89.5T480-880q90 0 156.5 57.5T717-679q69 6 116 57t47 122q0 75-52.5 127.5T700-320H300Z"/>'
+    } },
+    { id: 'mdi', name: 'Material Design', vb: '0 0 24 24', icons: {
+      sun: '<path d="M12,7A5,5 0 0,1 17,12A5,5 0 0,1 12,17A5,5 0 0,1 7,12A5,5 0 0,1 12,7M12,9A3,3 0 0,0 9,12A3,3 0 0,0 12,15A3,3 0 0,0 15,12A3,3 0 0,0 12,9M12,2L14.39,5.42C13.65,5.15 12.84,5 12,5C11.16,5 10.35,5.15 9.61,5.42L12,2M3.34,7L7.5,6.65C6.9,7.16 6.36,7.78 5.94,8.5C5.5,9.24 5.25,10 5.11,10.79L3.34,7M3.36,17L5.12,13.23C5.26,14 5.53,14.78 5.95,15.5C6.37,16.24 6.91,16.86 7.5,17.37L3.36,17M20.65,7L18.88,10.79C18.74,10 18.47,9.23 18.05,8.5C17.63,7.78 17.1,7.15 16.5,6.64L20.65,7M20.64,17L16.5,17.36C17.09,16.85 17.62,16.22 18.04,15.5C18.46,14.77 18.73,14 18.87,13.21L20.64,17M12,22L9.59,18.56C10.33,18.83 11.14,19 12,19C12.82,19 13.63,18.83 14.37,18.56L12,22Z" />',
+      moon: '<path d="M17.75,4.09L15.22,6.03L16.13,9.09L13.5,7.28L10.87,9.09L11.78,6.03L9.25,4.09L12.44,4L13.5,1L14.56,4L17.75,4.09M21.25,11L19.61,12.25L20.2,14.23L18.5,13.06L16.8,14.23L17.39,12.25L15.75,11L17.81,10.95L18.5,9L19.19,10.95L21.25,11M18.97,15.95C19.8,15.87 20.69,17.05 20.16,17.8C19.84,18.25 19.5,18.67 19.08,19.07C15.17,23 8.84,23 4.94,19.07C1.03,15.17 1.03,8.83 4.94,4.93C5.34,4.53 5.76,4.17 6.21,3.85C6.96,3.32 8.14,4.21 8.06,5.04C7.79,7.9 8.75,10.87 10.95,13.06C13.14,15.26 16.1,16.22 18.97,15.95M17.33,17.97C14.5,17.81 11.7,16.64 9.53,14.5C7.36,12.31 6.2,9.5 6.04,6.68C3.23,9.82 3.34,14.64 6.35,17.66C9.37,20.67 14.19,20.78 17.33,17.97Z" />',
+      partsun: '<path d="M12.74,5.47C15.1,6.5 16.35,9.03 15.92,11.46C17.19,12.56 18,14.19 18,16V16.17C18.31,16.06 18.65,16 19,16A3,3 0 0,1 22,19A3,3 0 0,1 19,22H6A4,4 0 0,1 2,18A4,4 0 0,1 6,14H6.27C5,12.45 4.6,10.24 5.5,8.26C6.72,5.5 9.97,4.24 12.74,5.47M11.93,7.3C10.16,6.5 8.09,7.31 7.31,9.07C6.85,10.09 6.93,11.22 7.41,12.13C8.5,10.83 10.16,10 12,10C12.7,10 13.38,10.12 14,10.34C13.94,9.06 13.18,7.86 11.93,7.3M13.55,3.64C13,3.4 12.45,3.23 11.88,3.12L14.37,1.82L15.27,4.71C14.76,4.29 14.19,3.93 13.55,3.64M6.09,4.44C5.6,4.79 5.17,5.19 4.8,5.63L4.91,2.82L7.87,3.5C7.25,3.71 6.65,4.03 6.09,4.44M18,9.71C17.91,9.12 17.78,8.55 17.59,8L19.97,9.5L17.92,11.73C18.03,11.08 18.05,10.4 18,9.71M3.04,11.3C3.11,11.9 3.24,12.47 3.43,13L1.06,11.5L3.1,9.28C3,9.93 2.97,10.61 3.04,11.3M19,18H16V16A4,4 0 0,0 12,12A4,4 0 0,0 8,16H6A2,2 0 0,0 4,18A2,2 0 0,0 6,20H19A1,1 0 0,0 20,19A1,1 0 0,0 19,18Z" />',
+      partmoon: '<path d="M22,10.28C21.74,10.3 21.5,10.31 21.26,10.31C19.32,10.31 17.39,9.57 15.91,8.09C14.25,6.44 13.5,4.19 13.72,2C13.77,1.53 13.22,1 12.71,1C12.57,1 12.44,1.04 12.32,1.12C12,1.36 11.66,1.64 11.36,1.94C9.05,4.24 8.55,7.66 9.84,10.46C8.31,11.11 7.13,12.43 6.69,14.06L6,14A4,4 0 0,0 2,18A4,4 0 0,0 6,22H19A3,3 0 0,0 22,19A3,3 0 0,0 19,16C18.42,16 17.88,16.16 17.42,16.45L17.5,15.5C17.5,15.28 17.5,15.05 17.46,14.83C19.14,14.67 20.77,13.94 22.06,12.64C22.38,12.34 22.64,12 22.88,11.68C23.27,11.13 22.65,10.28 22.04,10.28M19,18A1,1 0 0,1 20,19A1,1 0 0,1 19,20H6A2,2 0 0,1 4,18A2,2 0 0,1 6,16H8.5V15.5C8.5,13.94 9.53,12.64 10.94,12.18C11.1,12.13 11.26,12.09 11.43,12.06C11.61,12.03 11.8,12 12,12C12.23,12 12.45,12.03 12.66,12.07C12.73,12.08 12.8,12.1 12.87,12.13C13,12.16 13.15,12.2 13.28,12.25C13.36,12.28 13.44,12.32 13.5,12.36C13.63,12.41 13.74,12.47 13.84,12.54C13.92,12.59 14,12.64 14.07,12.7C14.17,12.77 14.25,12.84 14.34,12.92C14.41,13 14.5,13.05 14.55,13.12C14.63,13.2 14.69,13.29 14.76,13.37C14.82,13.45 14.89,13.53 14.94,13.62C15,13.71 15.04,13.8 15.09,13.9C15.14,14 15.2,14.08 15.24,14.18C15.41,14.59 15.5,15.03 15.5,15.5V18M16.83,12.86C15.9,11.16 14.08,10 12,10H11.87C11.41,9.19 11.14,8.26 11.14,7.29C11.14,6.31 11.39,5.37 11.86,4.55C12.21,6.41 13.12,8.14 14.5,9.5C15.86,10.88 17.58,11.79 19.45,12.14C18.66,12.6 17.76,12.84 16.83,12.86Z" />',
+      cloud: '<path d="M6,19A5,5 0 0,1 1,14A5,5 0 0,1 6,9C7,6.65 9.3,5 12,5C15.43,5 18.24,7.66 18.5,11.03L19,11A4,4 0 0,1 23,15A4,4 0 0,1 19,19H6M19,13H17V12A5,5 0 0,0 12,7C9.5,7 7.45,8.82 7.06,11.19C6.73,11.07 6.37,11 6,11A3,3 0 0,0 3,14A3,3 0 0,0 6,17H19A2,2 0 0,0 21,15A2,2 0 0,0 19,13Z" />',
+      rain: '<path d="M9,12C9.53,12.14 9.85,12.69 9.71,13.22L8.41,18.05C8.27,18.59 7.72,18.9 7.19,18.76C6.65,18.62 6.34,18.07 6.5,17.54L7.78,12.71C7.92,12.17 8.47,11.86 9,12M13,12C13.53,12.14 13.85,12.69 13.71,13.22L11.64,20.95C11.5,21.5 10.95,21.8 10.41,21.66C9.88,21.5 9.56,20.97 9.7,20.43L11.78,12.71C11.92,12.17 12.47,11.86 13,12M17,12C17.53,12.14 17.85,12.69 17.71,13.22L16.41,18.05C16.27,18.59 15.72,18.9 15.19,18.76C14.65,18.62 14.34,18.07 14.5,17.54L15.78,12.71C15.92,12.17 16.47,11.86 17,12M17,10V9A5,5 0 0,0 12,4C9.5,4 7.45,5.82 7.06,8.19C6.73,8.07 6.37,8 6,8A3,3 0 0,0 3,11C3,12.11 3.6,13.08 4.5,13.6V13.59C5,13.87 5.14,14.5 4.87,14.96C4.59,15.43 4,15.6 3.5,15.32V15.33C2,14.47 1,12.85 1,11A5,5 0 0,1 6,6C7,3.65 9.3,2 12,2C15.43,2 18.24,4.66 18.5,8.03L19,8A4,4 0 0,1 23,12C23,13.5 22.2,14.77 21,15.46V15.46C20.5,15.73 19.91,15.57 19.63,15.09C19.36,14.61 19.5,14 20,13.72V13.73C20.6,13.39 21,12.74 21,12A2,2 0 0,0 19,10H17Z" />',
+      snow: '<path d="M6,14A1,1 0 0,1 7,15A1,1 0 0,1 6,16A5,5 0 0,1 1,11A5,5 0 0,1 6,6C7,3.65 9.3,2 12,2C15.43,2 18.24,4.66 18.5,8.03L19,8A4,4 0 0,1 23,12A4,4 0 0,1 19,16H18A1,1 0 0,1 17,15A1,1 0 0,1 18,14H19A2,2 0 0,0 21,12A2,2 0 0,0 19,10H17V9A5,5 0 0,0 12,4C9.5,4 7.45,5.82 7.06,8.19C6.73,8.07 6.37,8 6,8A3,3 0 0,0 3,11A3,3 0 0,0 6,14M7.88,18.07L10.07,17.5L8.46,15.88C8.07,15.5 8.07,14.86 8.46,14.46C8.85,14.07 9.5,14.07 9.88,14.46L11.5,16.07L12.07,13.88C12.21,13.34 12.76,13.03 13.29,13.17C13.83,13.31 14.14,13.86 14,14.4L13.41,16.59L15.6,16C16.14,15.86 16.69,16.17 16.83,16.71C16.97,17.24 16.66,17.79 16.12,17.93L13.93,18.5L15.54,20.12C15.93,20.5 15.93,21.15 15.54,21.54C15.15,21.93 14.5,21.93 14.12,21.54L12.5,19.93L11.93,22.12C11.79,22.66 11.24,22.97 10.71,22.83C10.17,22.69 9.86,22.14 10,21.6L10.59,19.41L8.4,20C7.86,20.14 7.31,19.83 7.17,19.29C7.03,18.76 7.34,18.21 7.88,18.07Z" />',
+      storm: '<path d="M4.5,13.59C5,13.87 5.14,14.5 4.87,14.96C4.59,15.44 4,15.6 3.5,15.33V15.33C2,14.47 1,12.85 1,11A5,5 0 0,1 6,6C7,3.65 9.3,2 12,2C15.43,2 18.24,4.66 18.5,8.03L19,8A4,4 0 0,1 23,12A4,4 0 0,1 19,16A1,1 0 0,1 18,15A1,1 0 0,1 19,14A2,2 0 0,0 21,12A2,2 0 0,0 19,10H17V9A5,5 0 0,0 12,4C9.5,4 7.45,5.82 7.06,8.19C6.73,8.07 6.37,8 6,8A3,3 0 0,0 3,11C3,12.11 3.6,13.08 4.5,13.6V13.59M9.5,11H12.5L10.5,15H12.5L8.75,22L9.5,17H7L9.5,11M17.5,18.67C17.5,19.96 16.5,21 15.25,21C14,21 13,19.96 13,18.67C13,17.12 15.25,14.5 15.25,14.5C15.25,14.5 17.5,17.12 17.5,18.67Z" />',
+      fog: '<path d="M3,15H13A1,1 0 0,1 14,16A1,1 0 0,1 13,17H3A1,1 0 0,1 2,16A1,1 0 0,1 3,15M16,15H21A1,1 0 0,1 22,16A1,1 0 0,1 21,17H16A1,1 0 0,1 15,16A1,1 0 0,1 16,15M1,12A5,5 0 0,1 6,7C7,4.65 9.3,3 12,3C15.43,3 18.24,5.66 18.5,9.03L19,9C21.19,9 22.97,10.76 23,13H21A2,2 0 0,0 19,11H17V10A5,5 0 0,0 12,5C9.5,5 7.45,6.82 7.06,9.19C6.73,9.07 6.37,9 6,9A3,3 0 0,0 3,12C3,12.35 3.06,12.69 3.17,13H1.1L1,12M3,19H5A1,1 0 0,1 6,20A1,1 0 0,1 5,21H3A1,1 0 0,1 2,20A1,1 0 0,1 3,19M8,19H21A1,1 0 0,1 22,20A1,1 0 0,1 21,21H8A1,1 0 0,1 7,20A1,1 0 0,1 8,19Z" />'
+    } }];
+  var NEST_ICONS = [{ id: 'ghome', name: 'Google Home' },
+    { id: 'gflat', name: 'Google Home, flat', vb: '-0.27 -0.48 24.55 24.96', d: '<path d="M12 0a1.44 1.44 0 0 0-.947.399L.547 10.762a1.26 1.26 0 0 0-.342.808v11.138c0 .768.53 1.292 1.311 1.292h20.968c.78 0 1.311-.522 1.311-1.292V11.57a1.25 1.25 0 0 0-.34-.804L15.68 3.097h-.001L12.947.4A1.454 1.454 0 0 0 12 0Zm0 6.727 6.552 6.456v5.65H5.446v-5.65z"/>' },
+    { id: 'nest', name: 'Nest Thermostat', vb: '64 -896 832 832', d: '<path d="m398-551-86 152q-5 8-2 16t11 13q8 4 15.5 2t12.5-10l95-168q1-2 3-10v-19q0-8-6.5-14t-14.5-6H312q-8 0-14 6t-6 14q0 8 6.5 14.5T313-554h83l2 3Zm176 191q45 0 70.5-34.5T670-480q0-51-26-85.5T574-600q-45 0-70.5 34.5T478-480q0 51 25.5 85.5T574-360Zm0-41q-26 0-39-23.5T522-480q0-24 11-51.5t41-27.5q30 0 41 27.5t11 51.5q0 32-13 55.5T574-401ZM480-80q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Z"/>' },
+    { id: 'learning', name: 'Nest Learning', vb: '64 -896 832 832', d: '<path d="M480-80q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm0-80q133 0 226.5-93.5T800-480q0-133-93.5-226.5T480-800q-133 0-226.5 93.5T160-480q0 133 93.5 226.5T480-160Zm0-80q-100 0-170-70t-70-170q0-100 70-170t170-70q100 0 170 70t70 170q0 100-70 170t-170 70Zm0-80q66 0 113-47t47-113q0-66-47-113t-113-47q-66 0-113 47t-47 113q0 66 47 113t113 47Z"/>' },
+    { id: 'neste', name: 'Nest Thermostat E', vb: '84 -896 792 832', d: '<path d="M200-80q-33 0-56.5-23.5T120-160h191q-94-47-152.5-137.5T100-500q0-79 30-148t81.5-120.5Q263-820 332-850t148-30q79 0 148 30t120.5 81.5Q800-717 830-648t30 148q0 112-58.5 202.5T649-160h191q0 33-23.5 56.5T760-80H200Zm374-280q45 0 70.5-34.5T670-480q0-51-26-85.5T574-600q-45 0-70.5 34.5T478-480q0 51 25.5 85.5T574-360Zm0-41q-26 0-39-23.5T522-480q0-24 11-51.5t41-27.5q30 0 41 27.5t11 51.5q0 32-13 55.5T574-401Zm-149 36q8 0 13.5-6t5.5-14q0-8-5.5-13.5T425-404h-74l-1-2q10-10 18.5-18t15-15q6.5-7 12-12t9.5-9q19-19 28-37t9-36q0-29-21.5-48T365-600q-26 0-47 15t-28 38l-2 8q0 9 6.5 15t15.5 6q7 0 12.5-4.5T330-534q4-11 13.5-18t20.5-7q13 0 22.5 8.5T396-531q0 11-4.5 20T375-489q-6 6-20 20.5T315-428l-17 17q-2 2-6 14v12q0 8 6 14t14 6h113Z"/>' },
+    { id: 'sensor', name: 'Nest sensor', vb: '64 -896 832.13 832', d: '<path d="M480-80q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q84 0 158 32.5t128.5 88Q821-704 851.5-629T880-470q-30-23-66-36.5T740-520q-19 0-37 3t-35 9q-7-41-31.5-66.5T574-600q-45 0-70.5 34.5T478-480q0 38 14 66.5t40 42.5q-5 17-8.5 34.5T520-300q0 59 29 109.5t80 81.5q-36 14-73.5 21.5T480-80Zm69-329q-14-10-20.5-29t-6.5-42q0-24 11-51.5t41-27.5q28 0 39 24t13 47q-24 14-43.5 34.5T549-409Zm191 249q-58 0-99-41t-41-99q0-58 41-99t99-41q58 0 99 41t41 99q0 58-41 99t-99 41ZM398-551l-86 152q-5 8-2 16t11 13q8 4 15.5 2t12.5-10l95-168q1-2 3-10v-19q0-8-6-14t-14-6H313q-8 0-14.5 6t-6.5 14q0 8 6 14.5t14 6.5h84l2 3Z"/>' },
+    { id: 'stat', name: 'Thermostat', vb: '105.6 -854.4 748.8 748.8', d: '<path d="M560-520q-17 0-28.5-11.5T520-560q0-17 11.5-28.5T560-600h120q17 0 28.5 11.5T720-560q0 17-11.5 28.5T680-520H560Zm0-160q-17 0-28.5-11.5T520-720q0-17 11.5-28.5T560-760h240q17 0 28.5 11.5T840-720q0 17-11.5 28.5T800-680H560ZM320-120q-83 0-141.5-58.5T120-320q0-48 21-89.5t59-70.5v-240q0-50 35-85t85-35q50 0 85 35t35 85v240q38 29 59 70.5t21 89.5q0 83-58.5 141.5T320-120ZM200-320h240q0-29-12.5-54T392-416l-32-24v-280q0-17-11.5-28.5T320-760q-17 0-28.5 11.5T280-720v280l-32 24q-23 17-35.5 42T200-320Z"/>' },
+    { id: 'meter', name: 'Thermometer', vb: '264 -896 432 832', d: '<path d="M480-80q-83 0-141.5-58.5T280-280q0-48 21-89.5t59-70.5v-320q0-50 35-85t85-35q50 0 85 35t35 85v320q38 29 59 70.5t21 89.5q0 83-58.5 141.5T480-80Zm-40-440h80v-40h-40v-40h40v-80h-40v-40h40v-40q0-17-11.5-28.5T480-800q-17 0-28.5 11.5T440-760v240Z"/>' },
+    { id: 'home', name: 'Home', vb: '146 -834 668 728', d: '<path d="M160-200v-360q0-19 8.5-36t23.5-28l240-180q21-16 48-16t48 16l240 180q15 11 23.5 28t8.5 36v360q0 33-23.5 56.5T720-120H600q-17 0-28.5-11.5T560-160v-200q0-17-11.5-28.5T520-400h-80q-17 0-28.5 11.5T400-360v200q0 17-11.5 28.5T360-120H240q-33 0-56.5-23.5T160-200Z"/>' },
+    { id: 'dial', name: 'Thermostat dial', vb: '1.6 1.6 20.8 20.8', d: '<path d="M16.95,16.95L14.83,14.83C15.55,14.1 16,13.1 16,12C16,11.26 15.79,10.57 15.43,10L17.6,7.81C18.5,9 19,10.43 19,12C19,13.93 18.22,15.68 16.95,16.95M12,5C13.57,5 15,5.5 16.19,6.4L14,8.56C13.43,8.21 12.74,8 12,8A4,4 0 0,0 8,12C8,13.1 8.45,14.1 9.17,14.83L7.05,16.95C5.78,15.68 5,13.93 5,12A7,7 0 0,1 12,5M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12C22,6.47 17.5,2 12,2Z" />' },
+    { id: 'dialbox', name: 'Dial in a box', vb: '2.64 2.64 18.72 18.72', d: '<path d="M5,3A2,2 0 0,0 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V5C21,3.89 20.1,3 19,3H5M12,5C13.57,5 15,5.5 16.19,6.4L14,8.56C13.43,8.21 12.74,8 12,8A4,4 0 0,0 8,12C8,13.1 8.45,14.1 9.17,14.83L7.05,16.95C5.78,15.68 5,13.93 5,12A7,7 0 0,1 12,5M17.6,7.81C18.5,9 19,10.43 19,12C19,13.93 18.22,15.68 16.95,16.95L14.83,14.83C15.55,14.1 16,13.1 16,12C16,11.26 15.79,10.57 15.43,10L17.6,7.81Z" />' },
+    { id: 'hometemp', name: 'Home temperature', vb: '1.6 2.6 20.8 19.8', d: '<path d="M19 8C20.11 8 21 8.9 21 10V16.76C21.61 17.31 22 18.11 22 19C22 20.66 20.66 22 19 22C17.34 22 16 20.66 16 19C16 18.11 16.39 17.31 17 16.76V10C17 8.9 17.9 8 19 8M19 9C18.45 9 18 9.45 18 10V11H20V10C20 9.45 19.55 9 19 9M5 20V12H2L12 3L16.4 6.96C15.54 7.69 15 8.78 15 10V16C14.37 16.83 14 17.87 14 19L14.1 20H5Z" />' },
+    { id: 'slim', name: 'Slim thermometer', vb: '67.2 3.2 121.6 249.64', d: '<path d="M160,146.08V40a32,32,0,0,0-64,0V146.08a56,56,0,1,0,64,0ZM128,24a16,16,0,0,1,16,16v64H112V40A16,16,0,0,1,128,24Z"/>' },
+    { id: 'house', name: 'House', vb: '28 20.01 200 207.99', d: '<path d="M224,120v96a8,8,0,0,1-8,8H160a8,8,0,0,1-8-8V164a4,4,0,0,0-4-4H108a4,4,0,0,0-4,4v52a8,8,0,0,1-8,8H40a8,8,0,0,1-8-8V120a16,16,0,0,1,4.69-11.31l80-80a16,16,0,0,1,22.62,0l80,80A16,16,0,0,1,224,120Z"/>' }];
+  var GEAR_ICONS = [{ id: 'lines', name: 'Lines' },
+    { id: 'ph', name: 'Gear', vb: '19.17 19.17 217.68 217.68', d: '<path d="M216,130.16q.06-2.16,0-4.32l14.92-18.64a8,8,0,0,0,1.48-7.06,107.6,107.6,0,0,0-10.88-26.25,8,8,0,0,0-6-3.93l-23.72-2.64q-1.48-1.56-3-3L186,40.54a8,8,0,0,0-3.94-6,107.29,107.29,0,0,0-26.25-10.86,8,8,0,0,0-7.06,1.48L130.16,40Q128,40,125.84,40L107.2,25.11a8,8,0,0,0-7.06-1.48A107.6,107.6,0,0,0,73.89,34.51a8,8,0,0,0-3.93,6L67.32,64.27q-1.56,1.49-3,3L40.54,70a8,8,0,0,0-6,3.94,107.71,107.71,0,0,0-10.87,26.25,8,8,0,0,0,1.49,7.06L40,125.84Q40,128,40,130.16L25.11,148.8a8,8,0,0,0-1.48,7.06,107.6,107.6,0,0,0,10.88,26.25,8,8,0,0,0,6,3.93l23.72,2.64q1.49,1.56,3,3L70,215.46a8,8,0,0,0,3.94,6,107.71,107.71,0,0,0,26.25,10.87,8,8,0,0,0,7.06-1.49L125.84,216q2.16.06,4.32,0l18.64,14.92a8,8,0,0,0,7.06,1.48,107.21,107.21,0,0,0,26.25-10.88,8,8,0,0,0,3.93-6l2.64-23.72q1.56-1.48,3-3L215.46,186a8,8,0,0,0,6-3.94,107.71,107.71,0,0,0,10.87-26.25,8,8,0,0,0-1.49-7.06ZM128,168a40,40,0,1,1,40-40A40,40,0,0,1,128,168Z"/>' },
+    { id: 'six', name: 'Six teeth', vb: '11.5 19.5 232.98 217.01', d: '<path d="M237.94,107.21a8,8,0,0,0-3.89-5.4l-29.83-17-.12-33.62a8,8,0,0,0-2.83-6.08,111.91,111.91,0,0,0-36.72-20.67,8,8,0,0,0-6.46.59L128,41.85,97.88,25a8,8,0,0,0-6.47-.6A111.92,111.92,0,0,0,54.73,45.15a8,8,0,0,0-2.83,6.07l-.15,33.65-29.83,17a8,8,0,0,0-3.89,5.4,106.47,106.47,0,0,0,0,41.56,8,8,0,0,0,3.89,5.4l29.83,17,.12,33.63a8,8,0,0,0,2.83,6.08,111.91,111.91,0,0,0,36.72,20.67,8,8,0,0,0,6.46-.59L128,214.15,158.12,231a7.91,7.91,0,0,0,3.9,1,8.09,8.09,0,0,0,2.57-.42,112.1,112.1,0,0,0,36.68-20.73,8,8,0,0,0,2.83-6.07l.15-33.65,29.83-17a8,8,0,0,0,3.89-5.4A106.47,106.47,0,0,0,237.94,107.21ZM128,168a40,40,0,1,1,40-40A40,40,0,0,1,128,168Z"/>' },
+    { id: 'fine', name: 'Fine gear', vb: '11.52 11.52 232.96 232.96', d: '<path d="M232,120h-8.34a95.07,95.07,0,0,0-8.82-32.9l7.23-4.17a8,8,0,0,0-8-13.86l-7.25,4.19a97,97,0,0,0-24.08-24.08l4.19-7.25a8,8,0,0,0-13.86-8l-4.17,7.23A95.07,95.07,0,0,0,136,32.34V24a8,8,0,0,0-16,0v8.34a95.07,95.07,0,0,0-32.9,8.82l-4.17-7.23a8,8,0,0,0-13.86,8l4.19,7.25A97,97,0,0,0,49.18,73.26l-7.25-4.19a8,8,0,0,0-8,13.86l7.23,4.17A95.07,95.07,0,0,0,32.34,120H24a8,8,0,0,0,0,16h8.34a95.07,95.07,0,0,0,8.82,32.9l-7.23,4.17a8,8,0,0,0,4,14.93,7.92,7.92,0,0,0,4-1.07l7.25-4.19a97,97,0,0,0,24.08,24.08l-4.19,7.25a8,8,0,0,0,13.86,8l4.17-7.23a95.07,95.07,0,0,0,32.9,8.82V232a8,8,0,0,0,16,0v-8.34a95.07,95.07,0,0,0,32.9-8.82l4.17,7.23a8,8,0,0,0,13.86-8l-4.19-7.25a97,97,0,0,0,24.08-24.08l7.25,4.19A8,8,0,0,0,225,184a8,8,0,0,0-2.92-10.93l-7.23-4.17a95.07,95.07,0,0,0,8.82-32.9H232a8,8,0,0,0,0-16ZM72,128A55.91,55.91,0,0,1,93.38,84l25.38,44L93.38,172A55.91,55.91,0,0,1,72,128Zm56,56a55.67,55.67,0,0,1-20.78-4l25.4-44h50.8A56.09,56.09,0,0,1,128,184Zm4.62-64-25.4-44a56,56,0,0,1,76.2,44Z"/>' },
+    { id: 'ms', name: 'Material', vb: '83.2 -896 793.6 832', d: '<path d="M433-80q-27 0-46.5-18T363-142l-9-66q-13-5-24.5-12T307-235l-62 26q-25 11-50 2t-39-32l-47-82q-14-23-8-49t27-43l53-40q-1-7-1-13.5v-27q0-6.5 1-13.5l-53-40q-21-17-27-43t8-49l47-82q14-23 39-32t50 2l62 26q11-8 23-15t24-12l9-66q4-26 23.5-44t46.5-18h94q27 0 46.5 18t23.5 44l9 66q13 5 24.5 12t22.5 15l62-26q25-11 50-2t39 32l47 82q14 23 8 49t-27 43l-53 40q1 7 1 13.5v27q0 6.5-2 13.5l53 40q21 17 27 43t-8 49l-48 82q-14 23-39 32t-50-2l-60-26q-11 8-23 15t-24 12l-9 66q-4 26-23.5 44T527-80h-94Zm49-260q58 0 99-41t41-99q0-58-41-99t-99-41q-59 0-99.5 41T342-480q0 58 40.5 99t99.5 41Z"/>' },
+    { id: 'cog', name: 'Cog', vb: '1.87 1.6 20.25 20.8', d: '<path d="M12,15.5A3.5,3.5 0 0,1 8.5,12A3.5,3.5 0 0,1 12,8.5A3.5,3.5 0 0,1 15.5,12A3.5,3.5 0 0,1 12,15.5M19.43,12.97C19.47,12.65 19.5,12.33 19.5,12C19.5,11.67 19.47,11.34 19.43,11L21.54,9.37C21.73,9.22 21.78,8.95 21.66,8.73L19.66,5.27C19.54,5.05 19.27,4.96 19.05,5.05L16.56,6.05C16.04,5.66 15.5,5.32 14.87,5.07L14.5,2.42C14.46,2.18 14.25,2 14,2H10C9.75,2 9.54,2.18 9.5,2.42L9.13,5.07C8.5,5.32 7.96,5.66 7.44,6.05L4.95,5.05C4.73,4.96 4.46,5.05 4.34,5.27L2.34,8.73C2.21,8.95 2.27,9.22 2.46,9.37L4.57,11C4.53,11.34 4.5,11.67 4.5,12C4.5,12.33 4.53,12.65 4.57,12.97L2.46,14.63C2.27,14.78 2.21,15.05 2.34,15.27L4.34,18.73C4.46,18.95 4.73,19.03 4.95,18.95L7.44,17.94C7.96,18.34 8.5,18.68 9.13,18.93L9.5,21.58C9.54,21.82 9.75,22 10,22H14C14.25,22 14.46,21.82 14.5,21.58L14.87,18.93C15.5,18.67 16.04,18.34 16.56,17.94L19.05,18.95C19.27,19.03 19.54,18.95 19.66,18.73L21.66,15.27C21.78,15.05 21.73,14.78 21.54,14.63L19.43,12.97Z" />' }];
+  function pickIcon(list, id) { for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i]; return list[0]; }
+  // ink: the colour; white on screen, currentColor in Settings (so it turns dark on the lit line).
+  function icon(name, ink) {
+    var set = pickIcon(WX_SETS, prefs.wxIcons);
+    ink = ink || '#fff';
+    if (set.icons) return '<svg viewBox="' + set.vb + '" aria-hidden="true" fill="' + ink + '">' + (set.icons[name] || set.icons.cloud) + '</svg>';
+    return '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="' + ink + '" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' + (ICONS[name] || ICONS.cloud) + '</svg>';
+  }
+  // The Nest's icon. The Google Home one keeps its four near-whites on screen.
+  function nestIcon(ink) {
+    var o = pickIcon(NEST_ICONS, prefs.nestIcon);
+    ink = ink || '#fff';
+    if (!o.vb) return '<svg viewBox="0 0 24 24" aria-hidden="true" fill="' + ink + '">' + (ink === '#fff' ? ICONS.home : ICONS.home.replace(/ fill="#\w+"/g, '')) + '</svg>';
+    return '<svg viewBox="' + o.vb + '" aria-hidden="true" fill="' + ink + '">' + o.d + '</svg>';
+  }
+  function iconOfCode(c, day) {
+    if (c <= 1) return day ? 'sun' : 'moon';
+    if (c === 2) return day ? 'partsun' : 'partmoon';
+    if (c === 3) return 'cloud';
+    if (c === 45 || c === 48) return 'fog';
+    if (c >= 95) return 'storm';
+    if ((c >= 71 && c <= 77) || c === 85 || c === 86) return 'snow';
+    return 'rain';
+  }
+  var HA_ICON = { sunny: 'sun', 'clear-night': 'moon', partlycloudy: 'partsun', cloudy: 'cloud', fog: 'fog', rainy: 'rain', pouring: 'rain',
+    'snowy-rainy': 'snow', snowy: 'snow', 'lightning-rainy': 'storm', lightning: 'storm', hail: 'storm' };
+
+  // Icon, temperature and condition; under them the day's high / low, and the
+  // chance of rain when it is worth knowing.
+  var lastWeather = '', weatherArgs = null;
+  // What the weather can show besides the temperature; Settings turns each on or off.
+  var WX_PARTS = [['icon', 'Icon'], ['hilo', 'High and low'], ['rain', 'Rain chance']];
+  function showWeather(ico, temp, cond, hi, lo, rain) {
+    var el = document.getElementById('weather');
+    weatherArgs = arguments;
+    if (temp === null || prefs.wxOff) { el.className = ''; el.innerHTML = ''; lastWeather = ''; return; }
+    function part(id) { return !has(prefs.wxHide, id); }
+    var sub = '';
+    if (hi !== null) { if (part('hilo')) sub += deg(hi) + ' <span class="lo">/ ' + deg(lo) + '</span>'; }
+    else if (cond) sub += esc(cond);
+    if (part('rain') && rain !== null && rain >= 20) sub += DROP + rain + '%';
+    var html = '<div class="now">' + (part('icon') ? '<span class="ico">' + icon(ico) + '</span>' : '') + '<span class="temp">' + deg(temp) +
+      '<span class="unit">' + (PLACE.fahrenheit ? 'F' : 'C') + '</span></span></div><div class="sub">' + sub + '</div>';
+    if (html === lastWeather) return;
+    lastWeather = html;
+    el.innerHTML = html;
+    el.className = 'on';
+  }
+
+  function fromMeteo(d) {
+    var c = d.current, day = d.daily || {};
+    var hi = day.temperature_2m_max ? day.temperature_2m_max[0] : null;
+    var lo = day.temperature_2m_min ? day.temperature_2m_min[0] : null;
+    var rain = day.precipitation_probability_max ? day.precipitation_probability_max[0] : null;
+    showWeather(iconOfCode(c.weather_code, c.is_day), c.temperature_2m, WMO[c.weather_code] || '', hi, lo, rain);
+  }
+
+  // HTTPS first; webOS 3's certificate list is too old for Open-Meteo's, so
+  // then plain HTTP (public weather, nothing private is sent).
+  function fetchMeteo(done, plain) {
+    plain = plain || meteoPlain;
+    var url = (plain ? 'http' : 'https') + '://api.open-meteo.com/v1/forecast?latitude=' + PLACE.lat + '&longitude=' + PLACE.lon +
+      '&current=temperature_2m,weather_code,is_day' +
+      '&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=1&timezone=auto' +
+      (PLACE.fahrenheit ? '&temperature_unit=fahrenheit' : '');
+    var x = new XMLHttpRequest();
+    x.open('GET', url, true);
+    x.timeout = 10000;
+    x.onload = function () {
+      var d = null;
+      try { d = JSON.parse(x.responseText); } catch (e) {}
+      if (x.status === 200 && d && d.current && typeof d.current.temperature_2m === 'number') { meteo = d; meteoAt = new Date().getTime(); meteoFailedAt = 0; meteoPlain = !!plain; }
+      else meteoFailedAt = new Date().getTime();
+      done();
+    };
+    x.onerror = x.ontimeout = function () {
+      if (!plain) return fetchMeteo(done, true);
+      meteoFailedAt = new Date().getTime(); done();
+    };
+    x.send();
+  }
+
+  function fromGlasshouse() {
+    if (!G || !G.weather) return;
+    G.weather(function (err, w) {
+      if (err || !w || typeof w.temp !== 'number') { showWeather(null, null); return; }
+      var cond = w.condition ? String(w.condition).replace(/partlycloudy/, 'partly cloudy').replace(/clear-night/, 'clear').replace(/-/g, ', ') : '';
+      showWeather(HA_ICON[w.condition] || 'cloud', w.temp, cond.charAt(0).toUpperCase() + cond.slice(1), null, null, null);
+    });
+  }
+
+  function weather() {
+    var now = new Date().getTime();
+    if (meteo && now - meteoAt < 30 * 60000) { fromMeteo(meteo); return; }
+    if (!HAS_PLACE || meteo === null && meteoFailedAt && now - meteoFailedAt < 10 * 60000) { fromGlasshouse(); return; }
+    if (meteoFailedAt && now - meteoFailedAt < 10 * 60000) { fromMeteo(meteo); return; }
+    fetchMeteo(function () { if (meteo) fromMeteo(meteo); else fromGlasshouse(); });
+  }
+
+  // ---- Corner feeds: the Nest and Pi-hole, both passed on by a helper on the Pi ----
+  // The helper must send Access-Control-Allow-Origin (this page asks it from another
+  // host), and a reply other than 200 when it can't reach the device. Each feed is asked
+  // every 30 seconds, and again 30 seconds after a miss. A miss keeps the last numbers, dimmed once
+  // they are 10 minutes old; after 30 minutes the widget says it isn't answering. A helper
+  // that has never answered (not set up yet) leaves the widget out.
+  var FEED_EVERY = 30000, FEED_RETRY = 30000, FEED_STALE = 600, FEED_GONE = 30 * 60;
+  function feed(url, good, show) {
+    var f = { data: null, got: 0, at: 0, wait: 0 };
+    // Seconds since the device last confirmed these numbers.
+    f.age = function () { return (f.data.age || 0) + (new Date().getTime() - f.got) / 1000; };
+    f.ask = function (off) {
+      var now = new Date().getTime();
+      // A second of slack: the 15-second redraw that asks can land a hair early.
+      if (!url || off || now - f.at < f.wait - 1000) return;
+      f.at = now;
+      var x = new XMLHttpRequest();
+      function miss() { f.wait = FEED_RETRY; show(); }
+      x.open('GET', url, true);
+      x.timeout = 8000;
+      x.onload = function () {
+        var d = null;
+        try { d = JSON.parse(x.responseText); } catch (e) {}
+        if (x.status !== 200 || !d || !good(d) || (d.age || 0) > FEED_GONE) { miss(); return; }
+        f.data = d; f.got = new Date().getTime(); f.wait = FEED_EVERY;
+        show();
+      };
+      x.onerror = x.ontimeout = miss;
+      x.send();
+    };
+    // 'none' (never answered), 'gone' (no answer for 30 minutes), 'stale' or 'live'.
+    f.state = function () { if (!f.data) return 'none'; var a = f.age(); return a > FEED_GONE ? 'gone' : a > FEED_STALE ? 'stale' : 'live'; };
+    return f;
+  }
+  // Puts a widget's new reading in. While it is live, each part that changed (marked
+  // data-k, by what it is) fades its new value up; the first reading and stale ones don't.
+  function swap(el, html, live) {
+    var was = {}, els = el.querySelectorAll('[data-k]'), i, k;
+    for (i = 0; i < els.length; i++) was[els[i].getAttribute('data-k')] = els[i].textContent;
+    el.innerHTML = html;
+    if (!live) return;
+    els = el.querySelectorAll('[data-k]');
+    for (i = 0; i < els.length; i++) {
+      k = els[i].getAttribute('data-k');
+      if (was.hasOwnProperty(k) && was[k] !== els[i].textContent) els[i].className += ' tick';
+    }
+  }
+  function num(v) { return typeof v === 'number' && !isNaN(v); }
+
+  // ---- Indoor temperature ----
+  // The helper answers { temp, heatTo, coolTo (all °C), mode: heat | cool | heatcool | off
+  // (Matter's Auto as heatcool, emergency heat as heat), modeRaw: the number of any other
+  // mode, running: heat | cool | idle, age: how old the helper's reading is,
+  // at most 30 seconds. A Nest that stops answering Matter makes the helper answer 503,
+  // which is what turns the widget stale, then gone }.
+  // Only temp is needed; the rest show when sent.
+  var BADGE = {
+    heat: '<path d="M12 3.2c.6 3 4.9 5.3 4.9 10.1a4.9 4.9 0 0 1-9.8 0c0-2.3 1.2-3.9 2.4-5 .2 1.5.9 2.6 1.9 3 .6-2.8 1.2-5.3.6-8.1z"/>',
+    cool: '<path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9M9.5 4.5L12 7l2.5-2.5M9.5 19.5L12 17l2.5 2.5"/>'
+  };
+  var lastIndoor = '';
+  var nest = feed(INDOOR, function (d) { return num(d.temp); }, showIndoor);
+  function indoor() { nest.ask(prefs.nestOff); }
+  // What Settings can leave out of the Nest corner.
+  var NEST_PARTS = [['icon', 'Icon'], ['target', 'Target temperature']];
+  // The top line says what the thermostat is doing: Heating or Cooling while it runs,
+  // otherwise its mode. A mode that is missing or unknown shows an error code, explained in
+  // docs/TROUBLESHOOTING.md: NEST-1, no mode sent; NEST-2, a mode number the helper doesn't
+  // know (it sends that number as modeRaw).
+  var NEST_MODE = { heat: 'Heat', cool: 'Cool', heatcool: 'Heat &amp; Cool', off: 'Thermostat off' };
+  function showIndoor() {
+    var el = document.getElementById('indoor'), d = nest.data, state = nest.state();
+    if (state === 'none' || prefs.nestOff) { el.className = 'wid'; lastIndoor = ''; return; }
+    function part(id) { return !has(prefs.nestHide, id); }
+    // Whole degrees in Fahrenheit; Nest's half degrees in Celsius.
+    function t(c) {
+      if (PLACE.fahrenheit) return deg(c * 9 / 5 + 32);
+      var h = Math.round(c * 2) / 2;
+      return (h % 1 ? h.toFixed(1) : String(h)) + '\u00b0';
+    }
+    // Heating and cooling show a flame or a snowflake; otherwise the chosen icon.
+    function badge(run) {
+      if (!part('icon')) return '';
+      if (!BADGE[run]) return '<span class="badge home">' + nestIcon() + '</span>';
+      return '<span class="badge ' + run + '"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' +
+        BADGE[run] + '</svg></span>';
+    }
+    var html;
+    if (state === 'gone') html = badge('') + '<span class="side one"><span class="top">Nest isn\u2019t answering</span></span>';
+    else {
+      var run = d.running === 'heat' || d.running === 'cool' ? d.running : '';
+      // The bottom line is always the setting; Heat · Cool shows both ends of its range.
+      var set = '';
+      if (d.mode === 'heatcool' && num(d.heatTo) && num(d.coolTo)) set = t(d.heatTo) + '/' + t(d.coolTo);
+      else if ((d.mode === 'heat' || run === 'heat') && num(d.heatTo)) set = t(d.heatTo);
+      else if ((d.mode === 'cool' || run === 'cool') && num(d.coolTo)) set = t(d.coolTo);
+      var now = set && part('target') ? '<span class="bot" data-k="set">Set to ' + set + '</span>' : '';
+      // Old numbers say how old they are, so they don't pass for live ones.
+      var top = state === 'stale' ? Math.floor(nest.age() / 60) + ' min ago' :
+        run === 'heat' ? 'Heating' : run === 'cool' ? 'Cooling' :
+        NEST_MODE.hasOwnProperty(d.mode) ? NEST_MODE[d.mode] :
+        'Error: NEST-' + (d.modeRaw != null ? 2 : 1);
+      var tone = state === 'stale' ? '' : run ? ' ' + run : NEST_MODE.hasOwnProperty(d.mode) ? '' : ' warn';
+      html = badge(run) + '<span class="big"><b data-k="temp">' + t(d.temp) + '</b></span>' +
+        '<span class="side' + (now ? '' : ' one') + '"><span class="top' + tone + '" data-k="top">' + top + '</span>' + now + '</span>';
+    }
+    if (html !== lastIndoor) { swap(el, html, lastIndoor && state === 'live'); lastIndoor = html; }
+    setClass(el, 'wid on' + (state === 'live' ? '' : ' ' + state));
+  }
+
+  // ---- Pi-hole ----
+  // The helper answers { total (lookups), blocked, blocking (true or false), cached
+  // (answered from Pi-hole's memory), clients (devices that asked), domains (different
+  // sites looked up), gravity (sites on the blocklists), replyMs (average answer time
+  // from upstream), age (seconds since read) }, the counts over Pi-hole's last 24 hours.
+  // Only total and blocked are needed; a stat the helper doesn't send is left off.
+  var lastPihole = '', PI_MAX = 4;
+  var pi = feed(PIHOLE, function (d) { return num(d.total) && num(d.blocked); }, showPihole);
+  function pihole() { pi.ask(prefs.piOff); }
+  function grouped(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+  // 4,074, then 60.4K, 360K, 1.2M. Rounded first, so 99,960 is 100K, not 100.0K.
+  function compact(n) {
+    n = Math.round(n);
+    if (n < 10000) return grouped(n);
+    if (n < 99950) return (n / 1000).toFixed(1) + 'K';
+    if (n < 999500) return Math.round(n / 1000) + 'K';
+    return (n < 99950000 ? (n / 1e6).toFixed(1) : String(Math.round(n / 1e6))) + 'M';
+  }
+  // id, its label (in Settings and, in capitals, on screen), and its value (undefined when not sent).
+  var PI_STATS = [
+    ['queries', 'Lookups', function (d) { return compact(d.total); }],
+    ['blocked', 'Blocked', function (d) { return compact(d.blocked); }],
+    ['percent', 'Share blocked', function (d) { return d.total > 0 ? (function (p) { return (p > 0 && p < 10 ? p.toFixed(1) : String(Math.round(p))) + '%'; })(d.blocked * 100 / d.total) : '0%'; }],
+    ['cached', 'From memory', function (d) { return num(d.cached) && d.total > 0 ? Math.round(d.cached * 100 / d.total) + '%' : undefined; }],
+    ['clients', 'Devices', function (d) { return num(d.clients) ? grouped(d.clients) : undefined; }],
+    ['domains', 'Sites', function (d) { return num(d.domains) ? compact(d.domains) : undefined; }],
+    ['gravity', 'On blocklists', function (d) { return num(d.gravity) ? compact(d.gravity) : undefined; }],
+    ['speed', 'Answer time', function (d) { return num(d.replyMs) ? Math.round(d.replyMs) + ' ms' : undefined; }]
+  ];
+  function piStat(id) { for (var i = 0; i < PI_STATS.length; i++) if (PI_STATS[i][0] === id) return PI_STATS[i]; return null; }
+  // Known ids only, in the order picked, at most PI_MAX.
+  function piKnown(ids) {
+    var out = [];
+    for (var i = 0; i < ids.length && out.length < PI_MAX; i++) if (piStat(ids[i]) && !has(out, ids[i])) out.push(ids[i]);
+    return out;
+  }
+  // The Pi-hole icon (by Community on icon-icons.com; from Material Design Icons), in white.
+  // Blocking off: coral, struck through.
+  function shield(off) {
+    var c = off ? '#ff9a76' : '#fff';
+    return '<span class="badge' + (off ? ' warn' : '') + '"><svg viewBox="4.4 1.6 15.2 20.9" aria-hidden="true" fill="' + c + '">' +
+      '<path d="M5.62,2C9.5,2 11.57,4.29 11.77,7.93C12.5,3.57 15.93,4.08 15.93,4.08C16.1,6.55 14.07,8.05 11.77,8.17C11.12,6.81 7.25,3.47 7.25,3.47C7.23,3.5 10.97,6.74 10.83,8.15C8.33,7.88 5.82,6 5.62,2M6.06,13.11L9.92,9.25C11.09,8.08 13,8.08 14.16,9.25L18,13.11C19.19,14.28 19.19,16.18 18,17.35L14.16,21.21C13,22.38 11.09,22.38 9.92,21.21L6.06,17.35C4.89,16.18 4.89,14.28 6.06,13.11M9.39,19.59C9.39,18.36 10.15,16.85 12.09,16.85C13.4,16.85 14.87,18.1 16.31,17.96C14.87,17.92 13.59,16.85 13.59,15.19C13.59,13.86 14.69,12.9 14.69,11.34C14.63,12.33 13.82,13.77 12,13.77C10.59,13.77 9.55,12.63 7.87,12.63C8.58,12.67 10.5,13.3 10.5,15.35C10.5,17 9.39,17.5 9.39,19.59Z"/>' +
+      (off ? '<path d="M5 2.6l14 18.8" fill="none" stroke="' + c + '" stroke-width="1.6" stroke-linecap="round"/>' : '') + '</svg></span>';
+  }
+  function cell(label, value, cls) { return '<span class="st' + (cls ? ' ' + cls : '') + '"><i>' + esc(label.toUpperCase()) + '</i><b data-k="' + esc(label).replace(/"/g, '&quot;') + '">' + esc(value) + '</b></span>'; }
+  function showPihole() {
+    var el = document.getElementById('pihole'), d = pi.data, state = pi.state();
+    if (state === 'none' || prefs.piOff) { el.className = 'wid'; lastPihole = ''; return; }
+    var html, off = false;
+    if (state === 'gone') html = shield(false) + '<span class="side one"><span class="top">Pi-hole isn\u2019t answering</span></span>';
+    else {
+      // The stats picked, in the order picked. Blocking turned off keeps them and adds a
+      // warning at the end (in place of the last stat when the row is full).
+      var cells = [], i, s, v;
+      off = d.blocking === false;
+      for (i = 0; i < prefs.piStats.length; i++) {
+        s = piStat(prefs.piStats[i]);
+        v = s && s[2](d);
+        if (v !== undefined && v !== false && v !== null) cells.push(cell(s[1], v));
+      }
+      if (!cells.length) cells.push(cell(PI_STATS[0][1], PI_STATS[0][2](d)));
+      if (off) { if (cells.length >= PI_MAX) cells.pop(); cells.push(cell('Blocking', 'Off', 'warn')); }
+      html = shield(off) + cells.join('');
+    }
+    if (html !== lastPihole) { swap(el, html, lastPihole && state === 'live'); lastPihole = html; }
+    setClass(el, 'wid on' + (state === 'live' ? '' : ' ' + state));
+  }
+
+  // ---- Settings: the gear, its panel, and arranging tiles ----
+  // zone: what the remote is moving through: 'rows', 'gear', 'panel' (Settings
+  // open) or 'arrange'. held: the key of the tile picked up while arranging.
+  var zone = 'rows', held = null;
+  var gearEl = document.getElementById('gear'), statusEl = document.getElementById('status');
+  var panelEl = document.getElementById('panel'), plist = document.getElementById('plist'), pinner = document.getElementById('pinner');
+  var ptitle = panelEl.getElementsByTagName('h2')[0];
+
+  // The chosen gear: ours (eight teeth round a hub, in lines on the 24-unit grid) or a solid one.
+  function gearIcon() {
+    var o = pickIcon(GEAR_ICONS, prefs.gearIcon);
+    if (o.vb) return '<svg class="solid" viewBox="' + o.vb + '" aria-hidden="true" fill="currentColor">' + o.d + '</svg>';
+    var d = '', n = 8;
+    for (var i = 0; i < n; i++) {
+      var a = i * Math.PI * 2 / n, pts = [[a - 0.27, 7], [a - 0.17, 9.6], [a + 0.17, 9.6], [a + 0.27, 7]];
+      for (var j = 0; j < 4; j++) d += (i || j ? 'L' : 'M') + (12 + Math.cos(pts[j][0]) * pts[j][1]).toFixed(2) + ' ' + (12 + Math.sin(pts[j][0]) * pts[j][1]).toFixed(2);
+    }
+    // Cropped to the teeth's tips (and their stroke), so the gear fills its box top to bottom.
+    return '<svg viewBox="1.4 1.4 21.2 21.2" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="' + d + 'Z"/><circle cx="12" cy="12" r="3.2"/></svg>';
+  }
+  function drawGear() { gearEl.innerHTML = '<i>' + gearIcon() + '</i>'; }
+  drawGear();
+  // Clicked: opens Settings, or closes them if open (the gear keeps the remote, as with Back).
+  gearEl.onclick = function () { if (wake()) return; if (zone === 'panel') { closePanel(false); return; } if (zone === 'arrange') endArrange(); openPanel(); };
+  gearEl.onmouseover = function () { if (zone === 'rows' || (zone === 'gear' && strayed)) { zone = 'gear'; strayed = false; mark(); } };
+
+  var SVG = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"';
+  // A line that opens its own page ends in an arrow (Lucide's arrow-right), so it can't be mistaken for the < value > of a line that changes in place.
+  var ONWARD = SVG + ' class="on"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
+  var PREV = SVG + ' class="cy pv"><path d="M14.5 6.5L9 12l5.5 5.5"/></svg>';
+  var NEXT = SVG + ' class="cy"><path d="M9.5 6.5L15 12l-5.5 5.5"/></svg>';
+  var BOX_ON = SVG + ' class="box"><rect x="3.5" y="3.5" width="17" height="17" rx="4" fill="currentColor"/><path class="tk" d="M7.5 12.3l3.2 3.2 6-6.4"/></svg>';
+  var BOX_OFF = SVG + ' class="box"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/></svg>';
+  var TICK = SVG + ' class="tick"><path d="M5.5 12.5l4.2 4.2L18.5 8"/></svg>';
+  var BLANK = '<i></i>';
+  // The credits button's mark: Lucide's info (ISC).
+  var INFO = SVG + ' class="info"><circle cx="12" cy="12" r="9.5"/><path d="M12 16.5v-5M12 7.8h.01"/></svg>';
+  var COPYRIGHT = '\u00a9 2026 Jay Sausa. Licensed under Apache 2.0.<br><a href="https://dotnetdork.dev/" target="_blank" rel="noopener">https://dotnetdork.dev/</a>';
+  // The launcher's version, shown in the Settings title.
+  var VERSION = '0.1.0';
+  var TITLES = { main: 'BespokeUI v' + VERSION + ' Settings', tiles: 'Show/Hide', ports: 'Inputs', icons: 'Icons', weather: 'Weather', nest: 'Nest',
+    pihole: 'Pi-hole', sound: 'Sound', credits: 'Credits' };
+  // Settings' credits: what the launcher is made with, and each one's licence (CREDITS.md has the details).
+  var CREDITS = [
+    ['Weather', 'Open-Meteo.com', 'CC BY 4.0'],
+    ['Icons', 'Lucide', 'ISC'], ['', 'Phosphor Icons', 'MIT'], ['', 'Material Symbols', 'Apache 2.0'],
+    ['', 'Material Design Icons', 'Apache 2.0'], ['', 'Simple Icons', 'CC0'],
+    ['Logos', 'Lightkeeper', 'MIT'],
+    ['Fonts', 'Jost', 'SIL OFL'], ['', 'Figtree', 'SIL OFL'],
+    ['Music', 'VCSL samples', 'CC0'],
+    ['Code', 'Glasshouse example launcher', 'MIT'],
+    ['Trademarks', 'Brand names and marks', 'Their owners']];
+
+  // The panel's lines, each { label, act, cycle (Left and Right change its value), note (its
+  // value), more (opens a list or a mode), box (on or off), open (with a box: what Right or
+  // its arrow opens, while OK flips the box), group (a row, in Show/Hide),
+  // sub (a tile under it), dim, key (that tile), rule (a line above it), warn }.
+  // pFlash: a short word shown on one line in place of its value, for a moment.
+  var pItems = [], pSel = 0, pLevel = 'main', confirmReset = false, pFlash = null, flashTimer = null;
+  // pOpening: Settings built but not yet sliding in. pStray: the pointer has left the lines, so none is lit.
+  var pOpening = false, pStray = false;
+  var undoPrefs = null, undoTimer = null, peekKey = null, pMover = mover(pinner, true);
+  function openPanel() {
+    zone = 'panel'; pLevel = 'main'; pSel = 0; confirmReset = false; pFlash = null; strayed = false; pStray = false;
+    sfx('panel');
+    // The lines are built first, while the panel is still hidden, and the slide starts a frame
+    // later. Built in the same frame, the first open (nothing warmed up yet) took most of the
+    // slide's time, so the panel seemed to blink into place.
+    pOpening = true;
+    // Each row remembers where it was, for when Settings closes (even before the slide starts).
+    for (var i = 0; i < rows.length; i++) rows[i].home = rows[i].x;
+    renderPanel(true);
+    void panelEl.offsetWidth;
+    frame(function () {
+      pOpening = false;
+      if (zone !== 'panel') return;
+      panelEl.className = 'on' + (pLevel === 'main' ? ' home' : '');
+      // Each row makes room for the panel.
+      for (var i = 0; i < rows.length; i++) placeRow(rows[i]);
+      panelMark();
+      mark();
+    });
+  }
+  // Closed with Back: the gear keeps the remote. Closed by Home or a covering app: the rows do.
+  function closePanel(toRows) {
+    sfx('close');
+    panelEl.className = '';
+    flushPrefs();
+    peekKey = null; pFlash = null;
+    zone = toRows && rows.length ? 'rows' : 'gear';
+    // The rows go back to where they were (as far as their chosen tile allows).
+    for (var i = 0; i < rows.length; i++) { if (rows[i].home !== undefined) rows[i].x = rows[i].home; placeRow(rows[i]); }
+    mark();
+  }
+  function panelSay(text) {
+    pFlash = { i: pSel, text: text };
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(function () { pFlash = null; if (zone === 'panel') renderPanel(); }, 3000);
+  }
+  // Any later change ends the chance to undo a reset, so undo never wipes it.
+  function relayout() { undoPrefs = null; savePrefs(true, true); redraw(); }
+
+  function renderPanel(jump) {
+    var items = [], i, j;
+    if (pLevel === 'main') {
+      var t = theme();
+      // Three groups: the tiles, how the screen looks, and the widgets; then Reset to default with Credits beside it.
+      items.push({ head: 'Tiles', label: 'Edit layout', more: true, act: startArrange });
+      items.push({ label: 'Show/Hide', note: hiddenCount ? hiddenCount + ' hidden' : 'None hidden', more: true, act: openTiles });
+      items.push({ label: 'Sort', note: SORT_NAMES[prefs.sort], cycle: cycleSort });
+      items.push({ label: 'Inputs', more: true, act: openWidget('ports') });
+      items.push(THEMES.length > 1 ? { head: 'Theme', label: 'Packs', note: packName(t), cycle: cycleTheme } :
+        { head: 'Theme', label: 'Packs', note: t ? packName(t) : 'None' });
+      items.push({ label: 'Rotation', note: BG_NAMES[prefs.bg], cycle: cycleBg });
+      items.push({ label: 'Animation', note: motionName(), cycle: cycleMotion });
+      items.push({ label: 'Icons', more: true, act: openWidget('icons') });
+      if (AC) items.push({ label: 'Sound', note: soundNote(), more: true, act: openWidget('sound') });
+      items.push({ head: 'Widgets', label: 'Weather', note: prefs.wxOff ? 'Off' : 'On', more: true, act: openWidget('weather') });
+      items.push({ label: 'Nest', note: prefs.nestOff ? 'Off' : 'On', more: true, act: openWidget('nest') });
+      items.push({ label: 'Pi-hole', note: prefs.piOff ? 'Off' : 'On', more: true, act: openWidget('pihole') });
+      items.push(undoPrefs ? { pin: true, label: 'Undo reset', act: undoReset } :
+        { pin: true, label: confirmReset ? 'OK again to reset' : 'Reset to default', warn: confirmReset, act: resetAll });
+      items.push({ pin: true, side: true, label: 'Credits', icon: INFO, act: openWidget('credits') });
+    } else if (pLevel === 'ports') {
+      // Each HDMI port and what it shows; the row beside the panel brings its tile into view.
+      for (i = 0; i < hdmiPorts.length; i++) {
+        items.push({ label: 'HDMI ' + hdmiPorts[i], note: portNote(hdmiPorts[i]),
+          more: true, act: openPort(hdmiPorts[i]), key: 'input:' + hdmiPorts[i] });
+      }
+      // Then the TV's other inputs, the same way.
+      for (i = 0; i < otherInputs.length; i++) {
+        var oi = otherInputs[i];
+        items.push({ label: oi.title, note: portNote(oi.id),
+          more: true, act: openPort(oi.id), key: oi.key });
+      }
+      if (!items.length) items.push({ label: 'No inputs' });
+    } else if (pLevel === 'port') {
+      // One port's choices: Automatic first, then each group, then Empty. A tick marks the one in use.
+      var picked = prefs.ports.hasOwnProperty(pPort) ? prefs.ports[pPort] : '';
+      items.push({ label: 'Automatic', ck: picked === '', pick: '', act: setPort(pPort, '') });
+      for (i = 0; i < DEVICE_GROUPS.length; i++)
+        for (j = 0; j < DEVICE_GROUPS[i][1].length; j++) {
+          var dv = DEVICE_GROUPS[i][1][j];
+          items.push({ head: j ? '' : DEVICE_GROUPS[i][0], label: dv.name, ck: picked === dv.id, pick: dv.id, act: setPort(pPort, dv.id) });
+        }
+      items.push({ rule: true, label: 'Empty', note: 'Shows ' + portName(pPort), ck: picked === 'empty', pick: 'empty', act: setPort(pPort, 'empty') });
+    } else if (pLevel === 'nest') {
+      // The switch for the whole widget, then what it shows; those dim while it's off.
+      items.push({ label: 'Show on screen', box: !prefs.nestOff, act: toggleWidget('nestOff') });
+      for (i = 0; i < NEST_PARTS.length; i++)
+        items.push({ head: i ? '' : 'Details', label: NEST_PARTS[i][1], box: !has(prefs.nestHide, NEST_PARTS[i][0]), dim: prefs.nestOff, act: togglePart('nestHide', NEST_PARTS[i][0]) });
+    } else if (pLevel === 'weather') {
+      // The same way as the Nest: the switch for the whole widget, then what it shows.
+      items.push({ label: 'Show on screen', box: !prefs.wxOff, act: toggleWidget('wxOff') });
+      for (i = 0; i < WX_PARTS.length; i++)
+        items.push({ head: i ? '' : 'Details', label: WX_PARTS[i][1], box: !has(prefs.wxHide, WX_PARTS[i][0]), dim: prefs.wxOff, act: togglePart('wxHide', WX_PARTS[i][0]) });
+    } else if (pLevel === 'sound') {
+      // Which sounds, then the clicks and the music, each with how loud; a level dims while its switch is off.
+      items.push({ label: 'Sound pack', note: soundPackName(), dim: !prefs.sfx && !prefs.music, cycle: cycleSoundPack });
+      items.push({ head: 'Navigation', label: 'Navigation sounds', box: prefs.sfx, act: toggleSound('sfx') });
+      items.push({ label: 'Volume', note: VOL_NAMES[prefs.sfxVol], dim: !prefs.sfx, cycle: stepVol('sfxVol') });
+      items.push({ head: 'Music', label: 'Theme music', box: prefs.music, act: toggleSound('music') });
+      items.push({ label: 'Volume', note: VOL_NAMES[prefs.musicVol], dim: !prefs.music, cycle: stepVol('musicVol') });
+      items.push({ label: 'Starts after', note: WAIT_NAMES[prefs.musicWait], dim: !prefs.music, cycle: stepWait });
+    } else if (pLevel === 'credits') {
+      for (i = 0; i < CREDITS.length; i++) items.push({ head: CREDITS[i][0], label: CREDITS[i][1], note: CREDITS[i][2] });
+    } else if (pLevel === 'icons') {
+      // Each choice shows beside its name. The weather and the Nest also change beside the panel.
+      items.push({ label: 'Weather', note: pickIcon(WX_SETS, prefs.wxIcons).name, pic: icon('partsun', 'currentColor'), cycle: cycleIcon('wxIcons', WX_SETS) });
+      items.push({ label: 'Nest', note: pickIcon(NEST_ICONS, prefs.nestIcon).name, pic: nestIcon('currentColor'), cycle: cycleIcon('nestIcon', NEST_ICONS) });
+      items.push({ label: 'Gear', note: pickIcon(GEAR_ICONS, prefs.gearIcon).name, pic: gearIcon(), cycle: cycleIcon('gearIcon', GEAR_ICONS) });
+    } else if (pLevel === 'pihole') {
+      items.push({ label: 'Show on screen', box: !prefs.piOff, act: toggleWidget('piOff') });
+      // With the most already on, the others are dimmed, so the limit shows before it's hit.
+      var full = prefs.piStats.length >= PI_MAX;
+      // Each line shows its number now, so it matches the screen; one the helper didn't send says so.
+      for (i = 0; i < PI_STATS.length; i++) {
+        var on = has(prefs.piStats, PI_STATS[i][0]), val = pi.data ? PI_STATS[i][2](pi.data) : '';
+        items.push({ head: i ? '' : 'Stats, up to ' + PI_MAX, label: PI_STATS[i][1], val: val === undefined ? 'Not sent' : val, box: on, dim: prefs.piOff || (full && !on), act: togglePiStat(PI_STATS[i][0]) });
+      }
+    } else {
+      // The order is kept while the list is open, so a line doesn't move when its tile is hidden.
+      if (!tilesOrder) {
+        tilesOrder = {};
+        for (i = 0; i < ROW_NAMES.length; i++) { tilesOrder[ROW_NAMES[i]] = []; for (j = 0; j < catalog[ROW_NAMES[i]].length; j++) tilesOrder[ROW_NAMES[i]].push(catalog[ROW_NAMES[i]][j].key); }
+      }
+      for (i = 0; i < ROW_NAMES.length; i++) {
+        var name = ROW_NAMES[i], list = inOrder(catalog[name], tilesOrder[name]), on = rowOn(name);
+        if (!list.length) continue;
+        items.push({ group: true, label: name, box: on, act: toggleRow(name) });
+        for (j = 0; j < list.length; j++)
+          items.push({ sub: true, label: list[j].title, box: !list[j].hidden, dim: list[j].hidden || !on, key: list[j].key, act: toggleHidden(list[j].key) });
+      }
+      if (!items.length) items.push({ label: 'No tiles' });
+    }
+    pItems = items;
+    pSel = Math.max(0, Math.min(items.length - 1, pSel));
+    if (pFlash && pFlash.i >= items.length) pFlash = null;
+    ptitle.textContent = pLevel === 'port' ? portName(pPort) : TITLES[pLevel];
+    ptitle.className = pLevel === 'main' ? 'main' : '';
+    var html = '';
+    for (i = 0; i < items.length; i++) {
+      var it = items[i];
+      var note = pFlash && pFlash.i === i ? esc(pFlash.text) + BLANK : it.box === true || it.box === false ? (it.val ? esc(it.val) + ' ' : '') + (it.box ? BOX_ON : BOX_OFF) + (it.more ? ONWARD : '') :
+        it.cycle ? PREV + (it.pic ? '<b class="pic">' + it.pic + '</b>' : '') + esc(it.note) + NEXT : (it.note ? esc(it.note) : '') + (it.ck ? TICK : it.more ? ONWARD : it.note ? BLANK : '');
+      if (it.pin && !(items[i - 1] && items[i - 1].pin)) html += '<section class="pins">';
+      html += (it.head ? '<h3>' + esc(it.head) + '</h3>' : '') + (it.rule ? '<hr>' : '') + '<div class="' + itemClass(i) + '">' +
+        (it.icon || '<span>' + esc(it.label) + '</span>' + (note ? '<em>' + note + '</em>' : '')) + '</div>';
+    }
+    if (items[items.length - 1].pin) html += (pLevel === 'main' ? '<p class="legal">' + COPYRIGHT + '</p>' : '') + '</section>';
+    // Each line has its class from the start, so the fit below is measured as it looks.
+    pinner.innerHTML = html;
+    pinner.className = pLevel === 'main' ? 'full' : '';
+    var divs = pinner.getElementsByTagName('div');
+    // Reset pinned to the foot only while the lines above leave it room.
+    var pins = pinner.getElementsByTagName('section')[0], before = pins && pins.previousSibling;
+    if (before && before.offsetTop + before.offsetHeight + vh(3.6) > pins.offsetTop) pinner.className = 'flow';
+    for (i = 0; i < divs.length; i++) {
+      divs[i].pIndex = i;
+      // A click does what OK does.
+      divs[i].onclick = (function (n) { return function () { pSel = n; panelDo(); }; })(i);
+    }
+    panelMark(jump);
+  }
+  function itemClass(i) {
+    var it = pItems[i];
+    return 'it' + (it.group ? ' grp' : '') + (it.sub ? ' sub' : '') + (it.dim ? ' dim' : '') + (it.warn ? ' warn' : '') + (it.pin ? ' pin' : '') + (it.side ? ' side' : '') +
+      (pFlash && pFlash.i === i ? ' flash' : '') + (i === pSel && !pStray ? ' sel' : '');
+  }
+  // The chosen line lit, and the list glided to keep it clear of the faded edges.
+  function panelMark(jump) {
+    var divs = pinner.getElementsByTagName('div');
+    for (var i = 0; i < divs.length; i++) setClass(divs[i], itemClass(i));
+    var el = divs[pSel];
+    if (!el) return;
+    var top = el.offsetTop + (el.parentNode === pinner ? 0 : el.parentNode.offsetTop), bottom = top + el.offsetHeight, full = pinner.offsetHeight, view = plist.clientHeight;
+    var end = Math.max(0, full - view), below = bottom < full - 2 ? vh(8) : 0, s = jump ? 0 : pMover.goal;
+    if (pStray) {} // Nothing lit: the list stays where it is.
+    else if (pSel === 0) s = 0;
+    else if (top - vh(5) < s) s = top - vh(5);
+    else if (bottom + below > s + view) s = bottom + below - view;
+    s = Math.max(0, Math.min(s, end));
+    aim(pMover, s, jump);
+    if (zone === 'panel' && !pOpening) setClass(panelEl, 'on' + (pLevel === 'main' ? ' home' : '') + (s > 2 ? ' up' : '') + (s < end - 2 ? ' more' : ''));
+    var it = pItems[pSel], k = pStray ? null : pLevel === 'tiles' && it.sub && !it.dim ? it.key : pLevel === 'ports' ? it.key || null : pLevel === 'port' ? 'input:' + pPort : null;
+    if (k !== peekKey) {
+      peekKey = k;
+      if (k) peek(k);
+      else { for (var i = 0; i < rows.length; i++) placeRow(rows[i]); mark(); }
+    }
+  }
+  // Brings a tile into view in its row, beside the panel.
+  function peek(key) {
+    for (var i = 0; i < rows.length; i++) for (var j = 0; j < rows[i].tiles.length; j++)
+      if (rows[i].tiles[j].key === key) { r = i; rows[i].c = j; placeRow(rows[i]); placeColumn(); return; }
+    mark();
+  }
+  // Credits sits beside Reset to default: Down stops at Reset, Up from either goes to the line above them.
+  function panelStep(d) {
+    var to = Math.max(0, Math.min(pItems.length - 1, pSel + d));
+    if (d > 0 && pItems[to] && pItems[to].side) to = pSel;
+    if (d < 0 && pItems[pSel].side) to = pSel - 2;
+    panelGo(to);
+  }
+  function panelGo(to) {
+    if (to === pSel || !pItems[to]) return;
+    pSel = to;
+    sfx('move');
+    if (confirmReset || pFlash) { confirmReset = false; pFlash = null; renderPanel(); } else panelMark();
+  }
+  // OK on a line: does it. On a value, d says which way to change it.
+  function panelDo(d) {
+    var it = pItems[pSel];
+    if (!it || !(it.act || it.cycle)) return;
+    if (it.act !== resetAll) confirmReset = false;
+    pFlash = null;
+    var was = pLevel;
+    if (it.cycle) it.cycle(d || 1); else it.act();
+    // The click says what happened: a value stepped, a switch on or off, a page opened (like
+    // the panel opening, only lighter), or a line done.
+    sfx(it.cycle ? 'step' : pLevel !== was && pLevel !== 'main' ? 'in' : it.box === true ? 'off' : it.box === false ? 'on' : 'ok');
+    if (zone === 'panel') renderPanel();
+  }
+  function panelBack() {
+    confirmReset = false; pFlash = null;
+    if (pLevel === 'port') { sfx('out'); pSel = portBackSel; pLevel = 'ports'; renderPanel(true); }
+    else if (pLevel !== 'main') { sfx('out'); pSel = pLevel === 'tiles' ? 1 : pBackSel; pLevel = 'main'; renderPanel(true); }
+    else closePanel();
+  }
+  // Up and Down move; Left and Right change a value; Right or OK go into a list; Left or Back come out.
+  function panelKey(e) {
+    var k = e.keyCode, it = pItems[pSel];
+    e.preventDefault();
+    if (k === 38 || k === 40) panelStep(k === 38 ? -1 : 1);
+    else if (k === 37 || k === 39) {
+      if (it && it.cycle) panelDo(k === 39 ? 1 : -1);
+      // Left and Right step between Reset to default and Credits.
+      else if (it && it.pin && pItems[pSel + (k === 39 ? 1 : -1)] && pItems[pSel + (k === 39 ? 1 : -1)].pin) panelGo(pSel + (k === 39 ? 1 : -1));
+      else if (k === 39 && it && it.more) panelDo();
+      else panelBack();
+    }
+    else if (k === 13) { if (!okDown && !e.repeat) { okDown = true; panelDo(); } }
+    else if (k === 461) panelBack();
+  }
+  function openTiles() { pLevel = 'tiles'; pSel = 0; tilesOrder = null; renderPanel(true); }
+  // The corner's lists. Back returns to the line that opened them.
+  var pBackSel = 0;
+  function openWidget(which) { return function () { pBackSel = pSel; pLevel = which; pSel = 0; renderPanel(true); }; }
+  // A port's list of devices opens on the one in use. Back returns to that port's line.
+  var pPort = 0, portBackSel = 0;
+  function openPort(p) {
+    return function () {
+      portBackSel = pSel; pPort = p; pLevel = 'port'; pSel = 0;
+      renderPanel(true);
+      for (var i = 0; i < pItems.length; i++) if (pItems[i].ck) { pSel = i; break; }
+      panelMark(true);
+    };
+  }
+  function deviceName(id) { return DEVICE[id] ? DEVICE[id].name : 'Empty'; }
+  // Picks a port's device ('' for Automatic); the row redraws beside the panel at once.
+  function setPort(p, id) {
+    return function () { if (id === '') delete prefs.ports[p]; else prefs.ports[p] = id; relayout(); };
+  }
+  // Redraws the corner with the last answers; a widget turned back on asks again.
+  function widgetsChanged() {
+    undoPrefs = null; savePrefs(true);
+    // A widget turned back on is asked at once when it has nothing to show yet.
+    showIndoor(); if (!nest.data) { nest.at = 0; indoor(); }
+    showPihole(); if (!pi.data) { pi.at = 0; pihole(); }
+    if (weatherArgs) showWeather.apply(null, weatherArgs);
+  }
+  // Steps through one icon list; the screen redraws in the new set at once.
+  function cycleIcon(key, list) {
+    return function (d) {
+      var ids = [];
+      for (var i = 0; i < list.length; i++) ids.push(list[i].id);
+      undoPrefs = null; prefs[key] = cycleIn(ids, pickIcon(list, prefs[key]).id, d); savePrefs(true);
+      drawGear(); if (weatherArgs) showWeather.apply(null, weatherArgs); showIndoor();
+    };
+  }
+  function soundNote() { return prefs.sfx && prefs.music ? 'On' : prefs.sfx ? 'Music off' : prefs.music ? 'Music only' : 'Off'; }
+  function toggleSound(key) { return function () { undoPrefs = null; prefs[key] = !prefs[key]; savePrefs(true); soundChanged(); }; }
+  // The sound pack: the picture pack's own first (shown by its name, and following the pack
+  // if that changes), then each other one there is. The music changes at once, and an OK
+  // sound plays in the new pack, so it can be heard.
+  function packSound() {
+    var t = theme(), id = t && (t.sound || PACK_SOUND[t.id]);
+    return SOUNDS.hasOwnProperty(id) ? id : 'cosmic';
+  }
+  function soundPackName() {
+    var id = prefs.soundPack || packSound();
+    return SOUND_NAMES[id] || id;
+  }
+  function cycleSoundPack(d) {
+    var own = packSound(), ids = [''];
+    for (var id in SOUNDS) if (SOUNDS.hasOwnProperty(id) && id !== own) ids.push(id);
+    var was = soundOf();
+    undoPrefs = null; prefs.soundPack = cycleIn(ids, prefs.soundPack === own ? '' : prefs.soundPack, d); savePrefs(true); soundChanged(soundOf() !== was);
+    setTimeout(function () { sfx('ok'); }, 150);
+  }
+  // Louder or quieter, stopping at either end; the music follows at once.
+  function stepVol(key) {
+    return function (d) {
+      var i = Math.max(0, Math.min(VOLS.length - 1, VOLS.indexOf(prefs[key]) + d));
+      undoPrefs = null; prefs[key] = VOLS[i]; savePrefs(true); soundChanged();
+    };
+  }
+  // How long the music waits before it starts, a step shorter or longer (it stops at either end).
+  var WAITS = [0, 3, 10, 30, 60], WAIT_NAMES = { 0: 'No wait', 3: '3 seconds', 10: '10 seconds', 30: '30 seconds', 60: '1 minute' };
+  function stepWait(d) {
+    var i = Math.max(0, Math.min(WAITS.length - 1, WAITS.indexOf(prefs.musicWait) + d));
+    undoPrefs = null; prefs.musicWait = WAITS[i]; savePrefs(true);
+  }
+  function toggleWidget(key) { return function () { prefs[key] = !prefs[key]; widgetsChanged(); }; }
+  // A detail of a widget on or off: key is its list of those left out (nestHide, wxHide).
+  function togglePart(key, id) {
+    return function () { if (has(prefs[key], id)) drop(prefs[key], id); else prefs[key].push(id); widgetsChanged(); };
+  }
+  function togglePiStat(id) {
+    return function () {
+      if (has(prefs.piStats, id)) {
+        if (prefs.piStats.length === 1) { panelSay('Keep one on'); return; }
+        drop(prefs.piStats, id);
+      } else {
+        if (prefs.piStats.length >= PI_MAX) { panelSay(PI_MAX + ' at most'); return; }
+        prefs.piStats.push(id);
+      }
+      prefs.piStats = piKnown(prefs.piStats);
+      widgetsChanged();
+    };
+  }
+  var tilesOrder = null;
+  function inOrder(list, keys) {
+    var out = [], at = {}, i;
+    for (i = 0; i < list.length; i++) at[list[i].key] = list[i];
+    for (i = 0; i < keys.length; i++) if (at[keys[i]]) { out.push(at[keys[i]]); delete at[keys[i]]; }
+    for (i = 0; i < list.length; i++) if (at[list[i].key]) out.push(list[i]);
+    return out;
+  }
+
+  function toggleRow(name) {
+    return function () {
+      if (rowOn(name)) {
+        var on = 0;
+        for (var i = 0; i < ROW_NAMES.length; i++) if (rowOn(ROW_NAMES[i])) on++;
+        if (on === 1) { panelSay('Keep one row on'); return; }
+        prefs.rowsOff[name] = true;
+      } else delete prefs.rowsOff[name];
+      relayout();
+    };
+  }
+  function cycleSort(d) {
+    var i = SORTS.indexOf(prefs.sort);
+    prefs.sort = SORTS[(i + d + SORTS.length) % SORTS.length];
+    prefs.usedOrder.day = '';
+    relayout();
+  }
+  // Same all day shows the day's picture at once; the others take effect from the next change.
+  function cycleBg(d) { undoPrefs = null; prefs.bg = cycleIn(BG_MODES, prefs.bg, d); savePrefs(true); if (prefs.bg === 'daily') background(); else bgSchedule(); }
+  // Motion and drift speed are one line: Off, Transitions only, then the three drift speeds.
+  // Both prefs are kept as they were, so saved settings still read the same.
+  var MOTION_STEPS = [['off', ''], ['change', ''], ['drift', 'slow'], ['drift', 'normal'], ['drift', 'fast']];
+  function motionStep() {
+    for (var i = 0; i < MOTION_STEPS.length; i++)
+      if (MOTION_STEPS[i][0] === prefs.motion && (prefs.motion !== 'drift' || MOTION_STEPS[i][1] === prefs.drift)) return i;
+    return 3;
+  }
+  function motionName() { return prefs.motion === 'drift' ? DRIFT_NAMES[prefs.drift] : MOTION_NAMES[prefs.motion]; }
+  function cycleMotion(d) {
+    var s = MOTION_STEPS[(motionStep() + d + MOTION_STEPS.length) % MOTION_STEPS.length];
+    undoPrefs = null; prefs.motion = s[0]; if (s[1]) prefs.drift = s[1]; savePrefs(true); bgMotion();
+  }
+  // A pack's name; one with no pictures yet says so.
+  function packName(t) { return t.name + (t.pictures && t.pictures.length ? '' : ' \u00b7 Empty'); }
+  function cycleTheme(d) {
+    var ids = [];
+    for (var i = 0; i < THEMES.length; i++) ids.push(THEMES[i].id);
+    var was = soundOf();
+    undoPrefs = null; prefs.theme = cycleIn(ids, theme().id, d); savePrefs(true); background(); soundChanged(soundOf() !== was);
+  }
+  function toggleHidden(key) {
+    return function () { if (has(prefs.hidden, key)) drop(prefs.hidden, key); else prefs.hidden.push(key); relayout(); };
+  }
+  // Asks once (the line turns into the question), then puts every setting back as it
+  // started; for ten seconds after, the line offers to undo it. Only how often each
+  // app is opened is kept.
+  function resetAll() {
+    if (!confirmReset) { confirmReset = true; return; }
+    confirmReset = false;
+    var before = JSON.stringify(prefs), d = JSON.parse(PREF_DEFAULTS);
+    d.uses = prefs.uses;
+    setPrefs(d);
+    undoPrefs = before;
+    clearTimeout(undoTimer);
+    undoTimer = setTimeout(function () { undoPrefs = null; if (zone === 'panel' && pLevel === 'main') renderPanel(); }, 10000);
+    panelSay('Reset');
+  }
+  function undoReset() {
+    var p = JSON.parse(undoPrefs);
+    undoPrefs = null;
+    clearTimeout(undoTimer);
+    setPrefs(p);
+    panelSay('Undone');
+  }
+  // Takes on a whole set of settings and shows it: the rows, the background, the gear and the widgets.
+  function setPrefs(p) {
+    var was = theme(), wasSound = soundOf();
+    for (var key in p) if (p.hasOwnProperty(key)) prefs[key] = p[key];
+    relayout();
+    drawGear(); bgMotion();
+    if (theme() !== was) background(); else bgSchedule();
+    widgetsChanged();
+    soundChanged(theme() !== was || soundOf() !== wasSound);
+  }
+
+  // ---- Arranging ----
+  // A row's order as it stands, kept as Your order; tiles hidden from it keep their turn after it.
+  function saveOrder(row) {
+    var keys = [], old = prefs.order[row.name] || [], i;
+    for (i = 0; i < row.tiles.length; i++) keys.push(row.tiles[i].key);
+    for (i = 0; i < old.length; i++) if (!has(keys, old[i])) keys.push(old[i]);
+    prefs.order[row.name] = keys;
+  }
+  // Arranging always works on Your order, starting from what is on screen, so nothing jumps.
+  function startArrange() {
+    var sorted = prefs.sort !== 'own';
+    for (var i = 0; i < rows.length; i++) saveOrder(rows[i]);
+    prefs.sort = 'own'; prefs.usedOrder.day = '';
+    panelEl.className = '';
+    zone = 'arrange'; held = null;
+    bodyClass('arranging', true);
+    relayout();
+    if (zone !== 'arrange') return;
+    if (sorted) say('Sort: Your order'); else mark();
+  }
+  function endArrange() {
+    held = null;
+    zone = rows.length ? 'rows' : 'gear';
+    bodyClass('arranging', false);
+    savePrefs(true);
+    mark();
+  }
+  // Picking a tile up keeps a copy of the layout, so Back can put everything back.
+  var heldFrom = null;
+  function pickUp(key) {
+    heldFrom = JSON.stringify({ order: prefs.order, pos: prefs.pos, moved: prefs.moved });
+    held = key; mark();
+  }
+  function cancelHeld() {
+    var key = held, was = JSON.parse(heldFrom);
+    held = null; heldFrom = null;
+    prefs.order = was.order; prefs.pos = was.pos; prefs.moved = was.moved;
+    savePrefs(true);
+    relayout();
+    for (var i = 0; i < rows.length; i++)
+      for (var j = 0; j < rows[i].tiles.length; j++) if (rows[i].tiles[j].key === key) { choose(i, j); return; }
+    mark();
+  }
+  // The held tile one place along its row.
+  function moveHeld(d) {
+    var row = rows[r], i = row.c, j = i + d;
+    if (j < 0 || j >= row.tiles.length) return;
+    var t = row.tiles[i];
+    row.tiles[i] = row.tiles[j]; row.tiles[j] = t;
+    for (var x = 0; x < row.tiles.length; x++) { row.tiles[x].el.style.left = (x * PITCH) + 'vh'; row.tiles[x].el.tileCol = x; }
+    row.c = j;
+    saveOrder(row);
+    savePrefs();
+    placeRow(row);
+    mark();
+  }
+  // The held app to the other of Apps and System, in the spot straight above or below it.
+  function shiftHeld(d) {
+    var row = rows[r], t = row.tiles[row.c];
+    if (t.kind !== 'app') { say('Inputs stay put'); return; }
+    var to = row.name === 'Apps' && d > 0 ? 'System' : row.name === 'System' && d < 0 ? 'Apps' : '';
+    if (!to) { if (d < 0) say('Not in Inputs'); return; }
+    if (!rowOn(to)) { say(to + ' row is off'); return; }
+    var ti = -1, i;
+    for (i = 0; i < rows.length; i++) if (rows[i].name === to) ti = i;
+    var at = 0;
+    if (ti !== -1) {
+      at = below(ti);
+      // Further right than the last tile there: it goes on the end.
+      if (at === rows[ti].tiles.length - 1 && row.c * vh(PITCH) - row.x > at * vh(PITCH) - rows[ti].x) at++;
+      saveOrder(rows[ti]);
+    }
+    var dest = prefs.order[to] || [];
+    drop(dest, t.key); dest.splice(at, 0, t.key); prefs.order[to] = dest;
+    if (prefs.order[row.name]) drop(prefs.order[row.name], t.key);
+    var next = row.tiles[row.c + 1] || row.tiles[row.c - 1];
+    if (next) prefs.pos[row.name] = next.key; else delete prefs.pos[row.name];
+    prefs.moved[t.id] = to;
+    relayout();
+  }
+
+  // Home pressed, or an app over the launcher: Settings close and arranging ends.
+  function leaveSettings() {
+    if (zone === 'panel') closePanel(true);
+    else if (zone === 'arrange') endArrange();
+    else if (zone === 'gear' && rows.length) { zone = 'rows'; mark(); }
+  }
+
+  // Number keys: when the Inputs row is turned off, they switch straight to that HDMI input.
+  function hdmiInput(n) {
+    var inputs = (catObj && catObj.inputs) || [];
+    for (var i = 0; i < inputs.length; i++) if (/^hdmi/.test(inputs[i].id) && +inputs[i].port === n) return inputs[i];
+    return null;
+  }
+
+  // ---- Sound ----
+  // Quiet clicks for moving, choosing and opening, and each theme's music, made here with
+  // the browser's own audio (Web Audio). Most music is played a bar at a time, each chord
+  // fading into the next, so it has no seam to hear; Superheroes' is recorded (SOUNDS'
+  // files). The music begins musicWait seconds after Home shows (3 unless set) and rises
+  // softly; it stops while anything covers the launcher. After 50 minutes with no touch it
+  // fades (or plays its ending), and it stops at 60; the next touch starts it again.
+  var AC = window.AudioContext || window.webkitAudioContext;
+  var MUSIC_RISE = 20, QUIET_AFTER = 50 * 60000, STOP_AFTER = 60 * 60000;
+  var VOLS = ['low', 'medium', 'high'], VOL_NAMES = { low: 'Low', medium: 'Medium', high: 'High' };
+  var SFX_VOL = { low: .03, medium: .07, high: .14 }, MUSIC_VOL = { low: .015, medium: .035, high: .07 };
+  // Each theme's sound. chords: MIDI notes per bar; bar: its length in seconds; wave: the
+  // chords' sound; cut: how bright they are; then what plays over them: bass, drum (a soft
+  // low beat), lead (a few notes from the chord now and then), arp (the chord's notes in
+  // turn), sparkle (high notes that ring out), hat (a light tick), echo. ui: the clicks.
+  // A sound with files plays recorded music instead: intro (played once, intro seconds long
+  // before the loop takes over: 8 bars at 84 beats a minute), loop (repeated) and ending (played in
+  // place of a fade, when no one has touched anything for 50 minutes), each a .wav in that
+  // folder. level: how loud they play next to the made ones.
+  var SOUNDS = {
+    heroic: { files: 'music/superheroes/', intro: 8 * 60 / 84 * 4, level: 2.4, ui: { wave: 'hero' } },
+    // The first Superheroes sound, which turned out to suit games better.
+    adventure: { chords: [[50, 57, 62, 65], [46, 53, 58, 62], [53, 57, 60, 65], [48, 55, 60, 64]], bar: 4.8,
+      wave: 'sawtooth', cut: 900, bass: 1, drum: 1, lead: 'triangle', ui: { wave: 'triangle', root: 74 } },
+    cosmic: { chords: [[48, 55, 59, 64], [45, 52, 57, 60], [41, 48, 55, 57], [43, 50, 55, 62]], bar: 8,
+      wave: 'sine', cut: 2400, sparkle: 3, echo: .42, ui: { wave: 'sine', root: 79 } },
+    nature: { chords: [[43, 50, 55, 59], [40, 47, 52, 55], [36, 43, 48, 52], [38, 45, 50, 54]], bar: 6,
+      wave: 'triangle', cut: 1500, sparkle: 2, echo: .33, ui: { wave: 'sine', root: 76 } },
+    city: { chords: [[50, 53, 57, 60, 64], [43, 50, 53, 57, 59], [48, 52, 55, 59, 62], [45, 52, 55, 60, 64]], bar: 5,
+      wave: 'triangle', cut: 1300, bass: 1, hat: 1, ui: { wave: 'triangle', root: 72 } },
+    arcade: { chords: [[45, 52, 57, 60], [41, 48, 53, 57], [48, 55, 60, 64], [43, 50, 55, 59]], bar: 4,
+      wave: 'triangle', cut: 1100, arp: 'square', bass: 1, ui: { wave: 'square', root: 72 } }
+  };
+  // Each pack's sound, unless its theme.js names one (sound: 'cosmic').
+  var PACK_SOUND = { superheroes: 'heroic', space: 'cosmic', nature: 'nature', cities: 'city', games: 'adventure' };
+  // The clicks: [when (s), semitones above the theme's note, length (s), loudness].
+  var SFX = {
+    move: [[0, 0, .05, .5]],
+    ok: [[0, 0, .07, .55], [.06, 7, .14, .55]],
+    open: [[0, 0, .09, .45], [.07, 4, .09, .45], [.14, 7, .09, .45], [.21, 12, .45, .55]],
+    back: [[0, 7, .07, .5], [.06, 0, .14, .5]],
+    panel: [[0, 0, .3, .35], [.04, 7, .3, .3], [.08, 12, .35, .3]],
+    close: [[0, 12, .12, .3], [.05, 7, .12, .3], [.1, 0, .22, .3]],
+    'in': [[0, 0, .2, .32], [.05, 7, .25, .28]],
+    'out': [[0, 7, .1, .28], [.05, 0, .18, .28]],
+    on: [[0, 7, .06, .5], [.05, 12, .12, .5]],
+    off: [[0, 7, .06, .5], [.05, 0, .12, .5]],
+    step: [[0, 5, .05, .45]]
+  };
+  // The names in Settings, in the order they come round.
+  var SOUND_NAMES = { heroic: 'Superheroes', adventure: 'Adventure', cosmic: 'Space', nature: 'Nature', city: 'Cities', arcade: 'Arcade' };
+  var snd = { ctx: null, sfxBus: null, music: null, pads: null, noise: null, style: null,
+    playing: false, fading: false, idleStopped: false, next: 0, bar: 0, loop: null,
+    startTimer: null, stopTimer: null, lastMove: 0, touched: new Date().getTime(), chain: [], held: false,
+    take: 0, loopBuf: null, loopUrl: '', loopSrc: null, loopAt: 0, again: false, ending: false, waking: false, restart: null };
+
+  function audio() {
+    if (snd.ctx || !AC) return snd.ctx;
+    try {
+      var c = new AC(), lp = c.createBiquadFilter();
+      snd.ctx = c;
+      // The clicks are softened, so none is sharp even at High.
+      lp.type = 'lowpass'; lp.frequency.value = 3200; lp.connect(c.destination);
+      snd.sfxBus = c.createGain(); snd.sfxBus.connect(lp);
+      snd.music = c.createGain(); snd.music.gain.value = 0; snd.music.connect(c.destination);
+    } catch (e) { AC = null; snd.ctx = null; }
+    return snd.ctx;
+  }
+  function hz(m) { return 440 * Math.pow(2, (m - 69) / 12); }
+  function soundOf() {
+    var t = theme(), id = prefs.soundPack || (t && (t.sound || PACK_SOUND[t.id]));
+    return SOUNDS[id] || SOUNDS.cosmic;
+  }
+  // A note that swells in and out: att and rel are how long it takes each way.
+  function swell(out, wave, m, t, len, peak, att, rel, detune) {
+    var c = snd.ctx, o = c.createOscillator(), g = c.createGain();
+    o.type = wave; o.frequency.value = hz(m);
+    if (detune && o.detune) o.detune.value = detune;
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(peak, t + att);
+    g.gain.setValueAtTime(peak, t + len - rel);
+    g.gain.linearRampToValueAtTime(0, t + len);
+    o.connect(g); g.connect(out);
+    o.start(t); o.stop(t + len + .05);
+  }
+  // A note struck and left to ring away.
+  function pluck(out, wave, m, t, len, peak) {
+    var c = snd.ctx, o = c.createOscillator(), g = c.createGain();
+    o.type = wave; o.frequency.value = hz(m);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(peak, t + .008);
+    g.gain.setTargetAtTime(0, t + .01, len / 4);
+    o.connect(g); g.connect(out);
+    o.start(t); o.stop(t + len + .05);
+  }
+
+  // A horn: two saws a hair apart, through a filter that opens as it speaks and closes as
+  // it dies, which is most of what makes brass sound like brass.
+  function horn(out, m, t, len, peak, att, bright) {
+    var c = snd.ctx, f = c.createBiquadFilter(), g = c.createGain(), i, o;
+    f.type = 'lowpass'; f.Q.value = .7;
+    f.frequency.setValueAtTime(bright * .35, t);
+    f.frequency.linearRampToValueAtTime(bright, t + att + .06);
+    f.frequency.setTargetAtTime(bright * .4, t + att + .06, len / 3);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(peak, t + att);
+    g.gain.setTargetAtTime(0, t + Math.max(att, len - len / 3), len / 6);
+    f.connect(g); g.connect(out);
+    for (i = 0; i < 2; i++) {
+      o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.value = hz(m);
+      if (o.detune) o.detune.value = i ? 6 : -6;
+      o.connect(f); o.start(t); o.stop(t + len + .3);
+    }
+  }
+  // A timpani: a low tuned note that lands softly and rings out (ring: how long, in seconds
+  // to fall to a third). It plays into the music unless told where.
+  function timpani(m, t, peak, out, ring) {
+    var c = snd.ctx, o = c.createOscillator(), g = c.createGain(), r = ring || .5;
+    o.type = 'sine';
+    o.frequency.setValueAtTime(hz(m) * 1.06, t); o.frequency.exponentialRampToValueAtTime(hz(m), t + .08);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak, t + .015); g.gain.setTargetAtTime(0, t + .03, r);
+    o.connect(g); g.connect(out || snd.music); o.start(t); o.stop(t + Math.min(3, r * 7 + .1));
+  }
+  // A small bell, like a soft glockenspiel: the note and the bright overtone a struck bar
+  // has (2.76 times higher), which dies first. dull leaves the overtone out.
+  function bell(out, m, t, len, peak, dull) {
+    var c = snd.ctx, parts = dull ? [[1, 1]] : [[1, 1], [2.76, .3]], i, o, g;
+    for (i = 0; i < parts.length; i++) {
+      o = c.createOscillator(); g = c.createGain();
+      o.type = 'sine'; o.frequency.value = hz(m) * parts[i][0];
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak * parts[i][1], t + .004);
+      g.gain.setTargetAtTime(0, t + .006, len / (i ? 8 : 4));
+      o.connect(g); g.connect(out); o.start(t); o.stop(t + len + .05);
+    }
+  }
+  // Superheroes' clicks, from the music's own instruments (glockenspiel, timpani, horn) and
+  // in its key, D: one note each, never a tune, and a move is barely there.
+  function heroSfx(kind, out, t) {
+    if (kind === 'move' || kind === 'step' || kind === 'hover') bell(out, 81, t, .05, .14, true);
+    else if (kind === 'ok') { bell(out, 86, t, .3, .4); timpani(50, t, .3, out, .05); }
+    else if (kind === 'open') {
+      horn(out, 62, t, .45, .1, .09, 1100); horn(out, 69, t, .45, .08, .09, 1100);
+      bell(out, 86, t + .1, .4, .35);
+    } else if (kind === 'back') bell(out, 81, t, .14, .32, true);
+    else if (kind === 'panel') { timpani(45, t, .55, out, .1); bell(out, 69, t, .2, .12, true); }
+    else if (kind === 'close') timpani(38, t, .45, out, .08);
+    // A page in Settings: the panel's own sounds, a step higher and lighter.
+    else if (kind === 'in') { timpani(50, t, .4, out, .08); bell(out, 74, t, .2, .14, true); }
+    else if (kind === 'out') { timpani(43, t, .35, out, .06); bell(out, 69, t, .12, .1, true); }
+    else if (kind === 'on') bell(out, 81, t, .12, .3);
+    else if (kind === 'off') bell(out, 74, t, .1, .26, true);
+  }
+
+  // ---- The clicks ----
+  function sfx(kind) {
+    if (!prefs.sfx || isCovered || !audio()) return;
+    // A desktop browser holds sound until the first press (the TV's doesn't). Clicks made
+    // while it's held would wait and then all play at once, so this press wakes the sound
+    // and plays its own click once it can, and any other press until then is silent.
+    if (snd.ctx.state === 'suspended') {
+      var p = !snd.waking && snd.ctx.resume && snd.ctx.resume();
+      if (p && p.then) {
+        snd.waking = true;
+        setTimeout(function () { snd.waking = false; }, 1000);
+        p.then(function () { snd.waking = false; if (snd.ctx.state === 'running') sfx(kind); }, function () { snd.waking = false; });
+      }
+      return;
+    }
+    var now = new Date().getTime(), u = soundOf().ui;
+    // Moves closer together than 45 ms (a quick spin of the wheel) click once; a pointer
+    // swept across a row clicks at most every 150 ms. Superheroes' moves wait 90 ms, so a
+    // held arrow ticks lightly instead of chattering.
+    if (kind === 'move' || kind === 'step' || kind === 'hover') {
+      if (now - snd.lastMove < (kind === 'hover' ? 150 : u.wave === 'hero' ? 90 : 45)) return;
+      snd.lastMove = now;
+    }
+    var c = snd.ctx, t = c.currentTime + .01, seq = SFX[kind] || SFX.move;
+    snd.sfxBus.gain.value = SFX_VOL[prefs.sfxVol];
+    if (u.wave === 'hero') { heroSfx(kind, snd.sfxBus, t); return; }
+    for (var i = 0; i < seq.length; i++) pluck(snd.sfxBus, u.wave, u.root + seq[i][1], t + seq[i][0], seq[i][2], seq[i][3] * (u.wave === 'square' ? .35 : 1));
+  }
+
+  // ---- The music ----
+  // One bar: the chord swelling in over the end of the last one, and what plays over it.
+  function playBar(s, n, t) {
+    var c = snd.ctx, ch = s.chords[n % s.chords.length], len = s.bar * 1.45, i;
+    var peak = .5 / ch.length;
+    for (i = 0; i < ch.length; i++) {
+      swell(snd.pads, s.wave, ch[i], t, len, peak, s.bar * .45, s.bar * .5, i % 2 ? 7 : -7);
+    }
+    if (s.bass) swell(snd.pads, 'triangle', ch[0] - 12, t, s.bar * 1.1, .32, .4, s.bar * .4);
+    if (s.drum) for (i = 0; i < 2; i++) thump(t + i * s.bar / 2, i ? .5 : .8);
+    // The lead plays in some bars and not others, picked anew each time, so no two
+    // minutes sound quite alike and the loop never shows.
+    if (s.lead && Math.random() < .55) {
+      var at = t + s.bar * (Math.random() < .5 ? 0 : .25), k = 2 + Math.floor(Math.random() * 2);
+      for (i = 0; i < k; i++) {
+        var m = ch[1 + Math.floor(Math.random() * (ch.length - 1))] + 12, d = s.bar / 4;
+        swell(snd.music, s.lead, m, at + i * d, d * (i === k - 1 ? 2.2 : 1.05), .1, .12, d * .5);
+      }
+    }
+    if (s.sparkle) for (i = 0; i < s.sparkle; i++) {
+      if (Math.random() < .7) pluck(snd.echoIn || snd.music, 'sine', ch[1 + Math.floor(Math.random() * (ch.length - 1))] + 24,
+        t + Math.random() * s.bar, 2.5, .07);
+    }
+    if (s.arp) for (i = 0; i < 8; i++) pluck(snd.pads, s.arp, ch[i % ch.length] + 12, t + i * s.bar / 8, .25, .05);
+    if (s.hat) for (i = 0; i < 8; i++) hat(t + i * s.bar / 8, i % 2 ? .025 : .045);
+  }
+  function thump(t, peak) {
+    var c = snd.ctx, o = c.createOscillator(), g = c.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(95, t); o.frequency.exponentialRampToValueAtTime(42, t + .3);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak * .5, t + .01); g.gain.setTargetAtTime(0, t + .02, .12);
+    o.connect(g); g.connect(snd.music); o.start(t); o.stop(t + .8);
+  }
+  function hat(t, peak) {
+    var c = snd.ctx;
+    if (!snd.noise) {
+      snd.noise = c.createBuffer(1, Math.floor(c.sampleRate * .05), c.sampleRate);
+      var d = snd.noise.getChannelData(0);
+      for (var i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    var b = c.createBufferSource(), hp = c.createBiquadFilter(), g = c.createGain();
+    b.buffer = snd.noise; hp.type = 'highpass'; hp.frequency.value = 7000;
+    g.gain.setValueAtTime(peak, t); g.gain.setTargetAtTime(0, t + .005, .012);
+    b.connect(hp); hp.connect(g); g.connect(snd.music); b.start(t); b.stop(t + .05);
+  }
+  // Builds the theme's chain (its tone, and an echo for some) and starts the bars.
+  // Lets go of the last tune's filter and echo, so they don't pile up over the days.
+  // Recorded music still playing or waiting to play is stopped too, and a file still loading
+  // is ignored when it arrives (take moves on).
+  function dropChain() {
+    snd.take++;
+    for (var i = 0; i < snd.chain.length; i++) {
+      try { if (snd.chain[i].buffer) snd.chain[i].stop(0); } catch (e) {}
+      try { snd.chain[i].disconnect(); } catch (e) {}
+    }
+    snd.chain = []; snd.loopSrc = null;
+  }
+
+  // ---- Recorded music ----
+  // Fetches and decodes one of a sound's files; done gets the audio, or null. The loop is
+  // kept once decoded, since it plays every time; the intro and ending are let go after.
+  function loadMusic(url, done) {
+    if (url === snd.loopUrl && snd.loopBuf) { done(snd.loopBuf); return; }
+    var x = new XMLHttpRequest();
+    x.open('GET', url, true); x.responseType = 'arraybuffer';
+    x.onload = function () {
+      if (x.status && x.status !== 200) { done(null); return; }
+      try { snd.ctx.decodeAudioData(x.response, done, function () { done(null); }); } catch (e) { done(null); }
+    };
+    x.onerror = function () { done(null); };
+    x.send();
+  }
+  function playFile(buf, t, loop) {
+    var b = snd.ctx.createBufferSource();
+    b.buffer = buf; b.loop = !!loop; b.connect(snd.music); b.start(t);
+    snd.chain.push(b);
+    return b;
+  }
+  // The intro, then the loop from where the intro hands over. With no intro file, the loop
+  // starts at once.
+  function playRecorded(s) {
+    var take = snd.take, loopUrl = s.files + 'loop.wav';
+    loadMusic(loopUrl, function (loop) {
+      if (take !== snd.take) return;
+      if (!loop) { musicStop(.5); return; }
+      snd.loopBuf = loop; snd.loopUrl = loopUrl;
+      loadMusic(s.files + 'intro.wav', function (intro) {
+        if (take !== snd.take) return;
+        var t = snd.ctx.currentTime + .1;
+        // The files can take a few seconds to load on the TV, so it comes up from here
+        // (unless it's already stopping, when the fade to silence goes on).
+        if (!snd.stopTimer) musicTo(musicLevel(), 2, 'rise');
+        if (intro) playFile(intro, t);
+        snd.loopAt = t + (intro ? s.intro : 0);
+        snd.loopSrc = playFile(loop, snd.loopAt, true);
+      });
+    });
+  }
+  // No touch for 50 minutes: the loop stops at the end of its round and the ending plays
+  // after it, so the music finishes on its own. Without the ending it fades out instead.
+  function playEnding(s) {
+    var take = snd.take;
+    loadMusic(s.files + 'ending.wav', function (end) {
+      if (take !== snd.take || !snd.fading || snd.ending) return;
+      if (!end || !snd.loopSrc) { musicTo(0, (STOP_AFTER - QUIET_AFTER) / 1000); return; }
+      var now = snd.ctx.currentTime, at = snd.loopAt;
+      var len = snd.loopSrc.buffer.duration;
+      if (at < now + .3) at += Math.ceil((now + .3 - at) / len) * len;
+      snd.loopSrc.stop(at);
+      playFile(end, at);
+      snd.ending = true;
+      setTimeout(function () {
+        if (take !== snd.take) return;
+        snd.playing = false; snd.fading = false;
+        clearInterval(snd.loop); snd.loop = null;
+        dropChain();
+        // Someone came back while it was ending: it starts again, from the intro.
+        if (snd.again) { snd.again = false; musicStart(prefs.musicWait); } else snd.idleStopped = true;
+      }, (at - now + end.duration) * 1000 + 200);
+    });
+  }
+
+  function playStyle(s) {
+    var c = snd.ctx;
+    snd.style = s;
+    dropChain();
+    snd.again = false; snd.ending = false;
+    if (!s.files) { snd.loopBuf = null; snd.loopUrl = ''; }
+    if (s.files) {
+      playRecorded(s);
+      clearInterval(snd.loop);
+      snd.loop = setInterval(musicTick, 1000);
+      return;
+    }
+    snd.pads = c.createBiquadFilter(); snd.pads.type = 'lowpass'; snd.pads.frequency.value = s.cut; snd.pads.Q.value = .4;
+    snd.pads.connect(snd.music);
+    snd.chain.push(snd.pads);
+    snd.echoIn = null;
+    if (s.echo) {
+      var dl = c.createDelay(), fb = c.createGain();
+      dl.delayTime.value = s.echo; fb.gain.value = .38;
+      snd.echoIn = c.createGain();
+      snd.echoIn.connect(snd.music); snd.echoIn.connect(dl); dl.connect(fb); fb.connect(dl); dl.connect(snd.music);
+      snd.chain.push(snd.echoIn, dl, fb);
+    }
+    snd.bar = 0; snd.next = c.currentTime + .1;
+    clearInterval(snd.loop);
+    snd.loop = setInterval(musicTick, 250);
+    musicTick();
+  }
+  function musicLevel() { return MUSIC_VOL[prefs.musicVol] * ((snd.style && snd.style.level) || 1); }
+  // Moves the music's loudness to v, starting from where it is now.
+  function musicTo(v, secs, curve) {
+    var g = snd.music.gain, now = snd.ctx.currentTime, from = g.value;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(Math.max(from, .0001), now);
+    if (curve === 'rise') g.exponentialRampToValueAtTime(Math.max(v, .0001), now + secs);
+    else g.setTargetAtTime(v, now, secs / 5);
+  }
+  function musicTick() {
+    var c = snd.ctx, quiet = new Date().getTime() - snd.touched;
+    if (quiet >= STOP_AFTER) { snd.idleStopped = true; musicStop(1); return; }
+    // Ten minutes before it stops, it starts to fade: slowly enough not to notice.
+    // Recorded music plays its ending instead.
+    if (quiet >= QUIET_AFTER && !snd.fading) {
+      snd.fading = true;
+      if (snd.style.files) playEnding(snd.style); else musicTo(0, (STOP_AFTER - QUIET_AFTER) / 1000);
+    }
+    if (snd.style.files) return;
+    if (snd.next < c.currentTime) snd.next = c.currentTime + .05;
+    while (snd.next < c.currentTime + 1.2) { playBar(snd.style, snd.bar, snd.next); snd.next += snd.style.bar; snd.bar++; }
+  }
+  // After the delay, the music rises in (over rise seconds, or MUSIC_RISE). Nothing happens
+  // while it already plays or is off.
+  function musicStart(delay, rise) {
+    clearTimeout(snd.startTimer);
+    if (!prefs.music || isCovered || document.hidden || !audio()) return;
+    if (snd.playing) {
+      if (snd.stopTimer) {
+        clearTimeout(snd.stopTimer); snd.stopTimer = null; musicTo(musicLevel(), 3);
+        if (snd.ending) snd.again = true; else snd.fading = false;
+      }
+      return;
+    }
+    snd.startTimer = setTimeout(function () {
+      if (snd.playing || !prefs.music || isCovered || document.hidden) return;
+      if (snd.ctx.state === 'suspended') { snd.held = true; return; }
+      snd.playing = true; snd.fading = false; snd.idleStopped = false;
+      snd.music.gain.cancelScheduledValues(snd.ctx.currentTime);
+      snd.music.gain.setValueAtTime(.0001, snd.ctx.currentTime);
+      playStyle(soundOf());
+      // Recorded music comes up once its files have loaded (playRecorded).
+      if (!snd.style.files) musicTo(musicLevel(), rise || MUSIC_RISE, 'rise');
+    }, delay * 1000);
+  }
+  // Fades the music out over secs and stops making it.
+  function musicStop(secs) {
+    clearTimeout(snd.startTimer);
+    if (!snd.playing || snd.stopTimer) return;
+    musicTo(0, secs);
+    snd.stopTimer = setTimeout(function () {
+      snd.stopTimer = null; snd.playing = false; snd.fading = false;
+      clearInterval(snd.loop); snd.loop = null;
+      dropChain();
+      if (!prefs.music) { snd.loopBuf = null; snd.loopUrl = ''; }
+    }, secs * 1000 + 200);
+  }
+  // A setting changed: the music follows at once (its loudness, on or off, or a new theme).
+  function soundChanged(newTheme) {
+    if (!snd.ctx) { if (prefs.music) musicStart(prefs.musicWait); return; }
+    if (!prefs.music) { musicStop(1.5); return; }
+    if (newTheme && snd.playing) {
+      musicStop(1.2);
+      clearTimeout(snd.restart);
+      snd.restart = setTimeout(function () { musicStart(0, 6); }, 1500);
+      return;
+    }
+    if (snd.playing && !snd.fading && !snd.stopTimer) musicTo(musicLevel(), .8);
+    else if (!snd.playing) musicStart(2);
+  }
+  // Every touch counts as someone there: a fading or idle-stopped tune comes back.
+  function soundTouched() {
+    snd.touched = new Date().getTime();
+    // Newer browsers hold audio until someone presses something (the TV's doesn't).
+    if (snd.ctx && snd.ctx.state === 'suspended' && snd.ctx.resume) snd.ctx.resume();
+    if (snd.held) { snd.held = false; musicStart(prefs.musicWait); }
+    // Once an ending has begun it plays out, and the music starts again after it.
+    else if (snd.fading && snd.playing && !snd.stopTimer) { if (snd.ending) snd.again = true; else { snd.fading = false; musicTo(musicLevel(), 4); } }
+    // Stopped for idling, or still in its last second of stopping: it comes back.
+    else if (snd.idleStopped) { snd.idleStopped = false; musicStart(snd.playing ? 0 : prefs.musicWait); }
+  }
+  document.addEventListener('visibilitychange', function () { if (document.hidden) musicStop(.5); else musicStart(prefs.musicWait); });
+
+  // ---- Idle ----
+  var idleTimer = null, idle = false;
+  function idleLater() {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(function () { if (zone === 'rows' || zone === 'gear') { idle = true; bodyClass('idle', true); bodyClass('choosing', false); bgIdle(); } }, IDLE_MIN * 60000);
+  }
+  // Any touch brings the rows back (and the clock steps back for them); the
+  // first one only wakes the page.
+  function wake() {
+    soundTouched();
+    idleLater();
+    bodyClass('choosing', true);
+    if (!idle) return false;
+    idle = false; bodyClass('idle', false); bgMotion();
+    return true;
+  }
+
+  // ---- Keys, wheel and pointer ----
+  // Each step marks the page as moving; once steps stop for a moment, it is still again.
+  var lastStep = 0, stillTimer = null, fast = false;
+  function stepped() {
+    var now = new Date().getTime();
+    if (now - lastStep < 260) fast = true;
+    lastStep = now;
+    clearTimeout(stillTimer);
+    stillTimer = setTimeout(function () { fast = false; }, 280);
+  }
+
+  // A held arrow steps at an even pace (the TV's own key repeat is uneven), and
+  // a held OK opens once.
+  var STEP_MS = 120, lastKeyAt = 0, okDown = false;
+  document.addEventListener('keydown', function (e) {
+    var k = e.keyCode;
+    bringing = null;
+    if (wake()) { e.preventDefault(); if (k === 13) okDown = true; return; }
+    if (zone === 'panel') {
+      // After the pointer left the lines, the first arrow or OK only lights the chosen line again.
+      if (pStray && ((k >= 37 && k <= 40) || k === 13)) { e.preventDefault(); pStray = false; panelMark(); return; }
+      panelKey(e); return;
+    }
+    // After the pointer strayed, the first arrow or OK only shows the chosen tile again,
+    // as LG's own menus do, so nothing moves or opens unseen.
+    if (strayed && ((k >= 37 && k <= 40) || k === 13)) { e.preventDefault(); strayed = false; mark(); if (k === 13 && !e.repeat) okDown = true; return; }
+    if (msg && !(k === 13 && okDown)) { msg = ''; clearTimeout(msgTimer); mark(); }
+    var row = rows[r];
+    if (!row && zone !== 'gear') { zone = 'gear'; mark(); }
+    if (k >= 37 && k <= 40) {
+      e.preventDefault();
+      var now = new Date().getTime();
+      if (now - lastKeyAt < STEP_MS) return;
+      lastKeyAt = now;
+      // From the gear, Up or Left goes back to the rows.
+      if (zone === 'gear') { if ((k === 37 || k === 38) && row) { zone = 'rows'; sfx('move'); mark(); } return; }
+      stepped();
+      if (zone === 'arrange' && held) {
+        var spot = r + ':' + rows[r].c;
+        if (k === 37 || k === 39) moveHeld(k === 37 ? -1 : 1); else shiftHeld(k === 38 ? -1 : 1);
+        if (r + ':' + rows[r].c !== spot) sfx('move');
+        return;
+      }
+      if (k === 39 && zone === 'rows' && r === rows.length - 1 && row.c === row.tiles.length - 1) { zone = 'gear'; sfx('move'); mark(); return; }
+      if (k === 37) choose(r, row.c - 1);
+      else if (k === 39) choose(r, row.c + 1);
+      // Down from the last row: the gear (not while arranging; Back ends that).
+      else if (k === 40 && r === rows.length - 1) { if (zone === 'rows') { zone = 'gear'; sfx('move'); mark(); } }
+      else {
+        var to = k === 38 ? Math.max(0, r - 1) : Math.min(rows.length - 1, r + 1);
+        if (to !== r) choose(to, below(to));
+      }
+      return;
+    }
+    // OK: opens the tile; on the gear, Settings; while arranging, picks up or puts down.
+    if (k === 13) {
+      e.preventDefault();
+      if (okDown || e.repeat) return;
+      okDown = true;
+      if (zone === 'gear') openPanel();
+      else if (zone === 'arrange') { sfx('ok'); if (held) { held = null; mark(); } else pickUp(row.tiles[row.c].key); }
+      else open();
+      return;
+    }
+    // Back: while a tile is held, puts it back where it was picked up; while arranging,
+    // ends it; from the gear, back to the rows; otherwise the first input, the other
+    // rows staying where they were.
+    if (k === 461) {
+      e.preventDefault();
+      if (zone === 'arrange' && held) cancelHeld();
+      else if (zone === 'arrange') endArrange();
+      else if (zone === 'gear') { if (row) { zone = 'rows'; sfx('back'); mark(); } }
+      // Back's own click; the move's click right after it is skipped.
+      else { sfx('back'); snd.lastMove = new Date().getTime(); choose(0, 0); }
+      return;
+    }
+    if (zone === 'arrange') return;
+    // Number keys 1 to 9 (top row or keypad): that HDMI input's tile, or with the
+    // Inputs row turned off, that input itself.
+    var n = k >= 49 && k <= 57 ? k - 48 : k >= 97 && k <= 105 ? k - 96 : 0;
+    if (n) {
+      e.preventDefault();
+      for (var i = 0; i < rows.length; i++) for (var j = 0; j < rows[i].tiles.length; j++) {
+        if (rows[i].tiles[j].hdmi === n) { stepped(); choose(i, j); return; }
+      }
+      var inp = !rowOn('Inputs') && G && hdmiInput(n);
+      if (inp) { G.open('input', inp.id, function (err) { if (err) say('Couldn’t switch to HDMI ' + n); }); return; }
+      if (row && zone === 'gear') { zone = 'rows'; }
+      say('No HDMI ' + n);
+    }
+  });
+  // Up and Down land on the tile straight above or below, as the rows sit on screen.
+  function below(to) {
+    var w = vh(PITCH), x = rows[r].c * w - rows[r].x, best = 0, gap = 1e9;
+    for (var j = 0; j < rows[to].tiles.length; j++) {
+      var d = Math.abs(j * w - rows[to].x - x);
+      if (d < gap) { gap = d; best = j; }
+    }
+    return best;
+  }
+  document.addEventListener('keyup', function (e) {
+    if (e.keyCode === 13) okDown = false;
+    if (e.keyCode >= 37 && e.keyCode <= 40) lastKeyAt = 0;
+  });
+  window.addEventListener('blur', function () { okDown = false; });
+
+  // The Magic Remote's wheel: one tile per notch along the chosen row (one item in
+  // Settings; the held tile while arranging). Notches closer together than 45 ms
+  // are one notch, so a quick spin never skips.
+  var lastWheel = 0;
+  document.addEventListener('mousewheel', function (e) {
+    var now = new Date().getTime();
+    e.preventDefault();
+    if (wake()) return;
+    if (now - lastWheel < 45) return;
+    lastWheel = now;
+    var d = e.wheelDelta || -e.deltaY || 0, dir = d < 0 ? 1 : d > 0 ? -1 : 0;
+    if (!dir) return;
+    bringing = null;
+    if (zone === 'panel') { if (pStray) { pStray = false; panelMark(); return; } panelStep(dir); return; }
+    if (strayed) { strayed = false; mark(); }
+    if (zone === 'gear' || !rows[r]) return;
+    stepped();
+    if (zone === 'arrange' && held) moveHeld(dir); else choose(r, rows[r].c + dir);
+  });
+
+  // The pointer chooses the tile under it, but only when it really moves:
+  // a row gliding under a still pointer must not choose again.
+  var px = -1, py = -1, strayed = false, bringing = null, bringAt = [];
+  document.addEventListener('mousemove', function (e) {
+    if (e.clientX === px && e.clientY === py) return;
+    px = e.clientX; py = e.clientY;
+    if (wake()) return;
+    // In Settings the line under the pointer is chosen, so a list opening or scrolling under
+    // a still pointer doesn't take the choice away from the remote.
+    // Off every line, none is lit until the pointer is back on one or a key is pressed.
+    if (zone === 'panel') {
+      var on = null;
+      for (var d = e.target; d && d !== panelEl; d = d.parentNode) if (d.pIndex !== undefined) { on = d.pIndex; break; }
+      if (on === null) { if (!pStray) { pStray = true; panelMark(); } }
+      else if (pSel !== on || pStray) { pSel = on; pStray = false; panelMark(); }
+      return;
+    }
+    if (zone === 'arrange' && held) return;
+    // Only a tile wholly on screen between the margins can be chosen: one cut off at either
+    // side has to be brought in with the wheel or the arrows first.
+    for (var el = e.target; el && el !== document.body; el = el.parentNode) {
+      if (el.tileRow !== undefined) {
+        var tb = el.getBoundingClientRect(), sw = window.innerWidth;
+        if (tb.left < CLEAR_L * sw - 1 || tb.right > CLEAR_R * sw + 1) break;
+        if (el.tileRow !== r || el.tileCol !== rows[r].c || strayed) choose(el.tileRow, el.tileCol, true);
+        return;
+      }
+    }
+    // Off every tile: once the pointer is a third of a tile clear of the chosen tile (or
+    // the gear), nothing shows as chosen until it's back on one, or a key is pressed.
+    if (strayed || (zone !== 'rows' && zone !== 'gear')) return;
+    var t = zone === 'rows' && rows[r] && rows[r].tiles[rows[r].c], b = (t ? t.el : gearEl).getBoundingClientRect();
+    var dx = Math.max(b.left - px, 0, px - b.right), dy = Math.max(b.top - py, 0, py - b.bottom);
+    if (dx * dx + dy * dy > vh(TILE / 3) * vh(TILE / 3)) { strayed = true; mark(); }
+  });
+
+  // Every 15 s the corner is redrawn too, so its age and dimming keep up between answers.
+  var timer = null;
+  function start() { clock(); weather(); indoor(); pihole(); clearInterval(timer);
+    timer = setInterval(function () { clock(); weather(); indoor(); pihole(); showIndoor(); showPihole(); }, 15000); }
+
+  window.addEventListener('resize', function () { for (var i = 0; i < rows.length; i++) placeRow(rows[i], true); placeColumn(true); });
+
+  // Names are measured once; again when the fonts finish loading, as their widths change.
+  function remeasure() { for (var i = 0; i < rows.length; i++) rows[i].labW = 0; mark(); }
+  if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', remeasure);
+  window.addEventListener('load', function () { setTimeout(remeasure, 600); });
+
+  function begin() {
+    drawGear();
+    bgMotion();
+    background();
+    start();
+    idleLater();
+    musicStart(prefs.musicWait);
+    if (G && G.storage) G.storage.get('lastTile', function (err, k) { if (!err && typeof k === 'string') wanted = k.replace(/^input:hdmi(\d+)$/, 'input:$1'); load(); });
+    else load();
+  }
+  if (G && G.storage) G.storage.get('prefs', function (err, p) {
+    if (!err && p && typeof p === 'object') {
+      for (var key in prefs) if (prefs.hasOwnProperty(key) && p.hasOwnProperty(key) && p[key] !== null && typeof p[key] === typeof prefs[key]) prefs[key] = p[key];
+      if (!prefs.usedOrder || !(prefs.usedOrder.keys instanceof Array)) prefs.usedOrder = { day: '', keys: [] };
+      if (prefs.sort !== 'used' && prefs.sort !== 'az') prefs.sort = 'own';
+      // Saved before A to Z became the default (no v): 'Your order' was only the old default,
+      // so it moves to A to Z once. The order itself is kept, for picking Your order again.
+      if (!p.hasOwnProperty('v')) { if (prefs.sort === 'own') prefs.sort = 'az'; savePrefs(true); }
+      // Saved before the volume steps got quieter (v under 2): Low was the old default and is
+      // now much softer, so it moves to Medium once.
+      if (!(p.v >= 2)) {
+        if (prefs.sfxVol === 'low') prefs.sfxVol = 'medium';
+        if (prefs.musicVol === 'low') prefs.musicVol = 'medium';
+        prefs.v = 2; savePrefs(true);
+      }
+      if (!BG_NAMES.hasOwnProperty(prefs.bg)) prefs.bg = 'five';
+      if (!MOTION_NAMES.hasOwnProperty(prefs.motion)) prefs.motion = 'drift';
+      if (!DRIFT_NAMES.hasOwnProperty(prefs.drift)) prefs.drift = 'normal';
+      if (!VOL_NAMES.hasOwnProperty(prefs.sfxVol)) prefs.sfxVol = 'medium';
+      if (!VOL_NAMES.hasOwnProperty(prefs.musicVol)) prefs.musicVol = 'medium';
+      if (WAITS.indexOf(prefs.musicWait) < 0) prefs.musicWait = 3;
+      if (prefs.soundPack && !SOUNDS.hasOwnProperty(prefs.soundPack)) prefs.soundPack = '';
+      if (!(prefs.nestHide instanceof Array)) prefs.nestHide = [];
+      if (!(prefs.wxHide instanceof Array)) prefs.wxHide = [];
+      if (prefs.piStats instanceof Array) prefs.piStats = piKnown(prefs.piStats);
+      if (!(prefs.piStats instanceof Array) || !prefs.piStats.length) prefs.piStats = ['queries', 'blocked'];
+      if (prefs.order instanceof Array) prefs.order = {};
+      if (prefs.rowsOff instanceof Array || (prefs.rowsOff.Inputs && prefs.rowsOff.Apps && prefs.rowsOff.System)) prefs.rowsOff = {};
+      if (prefs.ports instanceof Array) prefs.ports = {};
+      prefs.wxIcons = pickIcon(WX_SETS, prefs.wxIcons).id; prefs.nestIcon = pickIcon(NEST_ICONS, prefs.nestIcon).id; prefs.gearIcon = pickIcon(GEAR_ICONS, prefs.gearIcon).id;
+      for (key in prefs.ports) if (prefs.ports.hasOwnProperty(key) && prefs.ports[key] !== 'empty' && !DEVICE.hasOwnProperty(prefs.ports[key])) delete prefs.ports[key];
+      // Every HDMI port's tile is now known by its number ('input:3'), as set-up ones always were.
+      var was = JSON.stringify(prefs), now = was.replace(/"input:hdmi(\d+)"/g, '"input:$1"');
+      if (now !== was) { var moved = JSON.parse(now); for (key in moved) if (moved.hasOwnProperty(key)) prefs[key] = moved[key]; }
+    }
+    begin();
+  });
+  else begin();
+  if (G) {
+    G.onHome(function () { wake(); musicStart(prefs.musicWait); leaveSettings(); load(); if (rows.length) { placeRow(rows[r]); placeColumn(); } });
+    G.onChanged(load);
+    G.onCovered(function (covered) {
+      clearInterval(timer);
+      isCovered = covered; bgMotion();
+      if (covered) { musicStop(1.5); leaveSettings(); flushPrefs(); clearTimeout(idleTimer); }
+      else { start(); load(); wake(); musicStart(prefs.musicWait); }
+    });
+  }
+})();
+</script>
+</body>
+</html>

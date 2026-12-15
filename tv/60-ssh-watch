@@ -1,0 +1,55 @@
+#!/bin/sh
+# 60-ssh-watch: keeps the Homebrew Channel's SSH server running, and notes why it stopped.
+#
+# The Homebrew Channel starts SSH (dropbear) once at boot and never again, so when it
+# stops, only a reboot brings it back. This checks once a minute that something is
+# listening on port 22. If not, it writes what the TV looked like (memory, the biggest
+# programs, the kernel's recent messages) to /var/lib/webosbrew/ssh-watch.log, which
+# survives reboots, and starts SSH again exactly as the Homebrew Channel does.
+#
+# Writes nothing but that log (and its .old) and a lock in /tmp. Touches no system
+# partition and no other hook. Does nothing while the Homebrew Channel's SSH switch is
+# off. Gives up restarting after 10 tries in one boot, so it can never loop. Once an hour
+# it notes that it's still watching, so the log shows whether it was alive when SSH went.
+# To uninstall: delete this file and reboot.
+(
+  exec 9>/tmp/ssh-watch.lock
+  flock -n 9 || exit 0          # one watcher at a time
+  LOG=/var/lib/webosbrew/ssh-watch.log
+  DROPBEAR=/media/developer/apps/usr/palm/services/org.webosbrew.hbchannel.service/bin/dropbear
+  note() {
+    [ "$(wc -c < "$LOG" 2>/dev/null || echo 0)" -gt 65536 ] && mv -f "$LOG" "$LOG.old"
+    echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG"
+  }
+  # Something listening on port 22: the local address column ends in :22 (IPv4 or IPv6).
+  listening() { netstat -ltn 2>/dev/null | grep -qE '^tcp6? +[0-9]+ +[0-9]+ +[^ ]*:22 +[^ ]+ +LISTEN'; }
+
+  sleep 120                     # the Homebrew Channel starts SSH first, at boot
+  note "watching (up $(cut -d' ' -f1 /proc/uptime)s)"
+  tries=0 mins=0
+  while [ "$tries" -lt 10 ]; do
+    mins=$((mins + 1))
+    if [ "$mins" -ge 60 ]; then
+      mins=0
+      if listening; then note "still watching; SSH is up (up $(cut -d' ' -f1 /proc/uptime)s)"
+      else note "still watching; SSH is not listening (up $(cut -d' ' -f1 /proc/uptime)s)"; fi
+    fi
+    if [ -e /var/luna/preferences/webosbrew_sshd_enabled ] && [ -x "$DROPBEAR" ] && ! listening; then
+      tries=$((tries + 1))
+      note "SSH stopped listening (up $(cut -d' ' -f1 /proc/uptime)s); restart $tries of 10"
+      {
+        free
+        ps -eo rss,pid,args 2>/dev/null | sort -rn | head -8 | cut -c1-120
+        dmesg | grep -i -E 'oom|out of memory|killed process|dropbear|segfault|lowmem' | tail -15
+        dmesg | tail -10
+        echo
+      } >> "$LOG" 2>&1
+      "$DROPBEAR" -R 9>&- </dev/null >/dev/null 2>&1
+      sleep 3
+      if listening; then note "SSH is back"; else note "SSH did not come back"; fi
+    fi
+    sleep 60
+  done
+  note "stopped restarting SSH after 10 tries this boot"
+) </dev/null >/dev/null 2>&1 &
+exit 0

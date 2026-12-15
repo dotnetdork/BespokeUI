@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>BespokeUI preview</title>
+<!-- Runs on the computer only (any current browser), never on the TV. Served by dev/serve.py. -->
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #111; color: #ddd; font: 13px/1.4 system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; }
+  #stage { flex: 1; position: relative; overflow: hidden; }
+  #tv { position: absolute; width: 1920px; height: 1080px; transform-origin: 0 0; box-shadow: 0 0 0 1px #333, 0 10px 40px #000; }
+  #tv iframe { width: 1920px; height: 1080px; border: 0; display: block; background: #000; }
+  #covered { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; flex-direction: column; gap: 24px;
+    background: rgba(8,8,8,.94); color: #eee; font-size: 40px; text-align: center; }
+  #covered small { font-size: 24px; color: #999; }
+  #covered.on { display: flex; }
+  #bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 10px 14px; background: #1b1b1b; border-top: 1px solid #2a2a2a; }
+  .group { display: flex; align-items: center; gap: 6px; }
+  .group > b { font-weight: 600; color: #888; margin-right: 2px; }
+  button, select { font: inherit; color: #eee; background: #2b2b2b; border: 1px solid #3a3a3a; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+  button:hover, select:hover { background: #363636; }
+  button.off { color: #777; text-decoration: line-through; }
+  #keys { color: #888; }
+  #log { color: #9c9; min-width: 12em; }
+  #mode { margin-left: auto; color: #888; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="tv">
+    <iframe id="frame" src="/home/launcher/" title="The launcher, at the TV's 1920×1080"></iframe>
+    <div id="covered"><div id="coveredText">An app is open</div><small>Press Home (below) to come back to the launcher</small></div>
+  </div>
+</div>
+<div id="bar">
+  <div class="group"><b>Remote</b><button id="home" title="The remote's Home button">Home</button></div>
+  <div class="group"><b>TV</b>
+    <button id="cover" title="Something covers the launcher, as an app or the screen saver does">Cover</button>
+    <button id="changed" title="An app installed or removed: Glasshouse tells the launcher to ask again">App list changed</button>
+    <button id="fullsys" title="Add ten more LG apps, so the System row runs past the edge of the screen">Fill System row</button>
+  </div>
+  <div class="group" id="inputs" title="A device switched on or off. The launcher notices within 30 s, or at once on Home"><b>Devices</b></div>
+  <div class="group"><b>Weather</b>
+    <select id="weather" title="Where the weather comes from">
+      <option value="live">Open-Meteo (live)</option>
+      <option value="glasshouse">Open-Meteo unreachable: Glasshouse's reading</option>
+      <option value="none">No weather at all</option>
+    </select>
+    <select id="indoor" title="The Nest helper's indoor temperature">
+      <option value="live">Nest: live (from the Pi)</option>
+      <option value="heating">Nest: heating (fake)</option>
+      <option value="cooling">Nest: cooling (fake)</option>
+      <option value="idle">Nest: at rest (fake)</option>
+      <option value="none">Nest: helper not answering</option>
+    </select>
+    <select id="pihole" title="Pi-hole's numbers for today">
+      <option value="live">Pi-hole: live (from the Pi)</option>
+      <option value="on">Pi-hole: blocking (fake)</option>
+      <option value="off">Pi-hole: blocking turned off</option>
+      <option value="none">Pi-hole: helper not answering</option>
+    </select>
+  </div>
+  <div class="group"><b>Page</b>
+    <button id="reload">Reload</button>
+    <button id="reset" title="Saved settings back to the TV's, as copied by dev/snapshot.py">Reset saved settings</button>
+  </div>
+  <span id="keys">Arrows move · Enter is OK · Backspace or Esc is Back</span>
+  <span id="log"></span>
+  <span id="mode"></span>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+const frame = $('frame');
+let state = null;
+
+function fit() {
+  const s = $('stage'), k = Math.min(s.clientWidth / 1920, s.clientHeight / 1080);
+  const tv = $('tv');
+  tv.style.transform = `scale(${k})`;
+  tv.style.left = (s.clientWidth - 1920 * k) / 2 + 'px';
+  tv.style.top = (s.clientHeight - 1080 * k) / 2 + 'px';
+}
+new ResizeObserver(fit).observe($('stage'));
+
+const focusTv = () => frame.contentWindow && frame.contentWindow.focus();
+frame.addEventListener('load', focusTv);
+const post = (body) => fetch('/dev/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+function reload() { frame.contentWindow.location.reload(); }
+
+// Each control hands the keys back to the TV screen afterwards.
+document.querySelectorAll('#bar button, #bar select').forEach((el) => el.addEventListener('click', () => setTimeout(focusTv, 0)));
+
+$('home').onclick = async () => {
+  await post({ covered: false });
+  $('covered').classList.remove('on');
+  // home-kit.js turns webOS's relaunch event into Glasshouse.onHome.
+  frame.contentDocument.dispatchEvent(new Event('webOSRelaunch'));
+  poll();
+};
+$('cover').onclick = async () => { await post({ covered: !(state && state.covered) }); poll(); };
+$('changed').onclick = () => post({ changed: true });
+$('fullsys').onclick = async () => { await post({ fullSystem: !(state && state.fullSystem) }); await poll(); reload(); };
+$('weather').onchange = async (e) => { await post({ weather: e.target.value }); reload(); focusTv(); };
+$('indoor').onchange = async (e) => { await post({ indoor: e.target.value }); reload(); focusTv(); };
+$('pihole').onchange = async (e) => { await post({ pihole: e.target.value }); reload(); focusTv(); };
+$('reload').onclick = reload;
+$('reset').onclick = async () => { await post({ resetStore: true }); reload(); };
+
+async function inputs() {
+  const cat = await (await fetch('/api/home/catalogue')).json();
+  const box = $('inputs');
+  box.querySelectorAll('button').forEach((b) => b.remove());
+  for (const d of cat.devices || []) {
+    if (!d.port) continue;
+    const b = document.createElement('button');
+    b.textContent = d.name || d.id;
+    b.className = d.unused ? 'off' : '';
+    b.title = 'Turn this device ' + (d.unused ? 'on' : 'off');
+    b.onclick = async () => { await post({ off: { [d.id]: !d.unused } }); inputs(); setTimeout(focusTv, 0); };
+    box.appendChild(b);
+  }
+}
+
+async function poll() {
+  state = await (await fetch('/dev/state')).json();
+  $('cover').textContent = state.covered ? 'Uncover' : 'Cover';
+  $('fullsys').textContent = state.fullSystem ? 'Normal System row' : 'Fill System row';
+  const last = state.opened[state.opened.length - 1];
+  $('log').textContent = last ? `Opened ${last.kind} ${last.id || ''} at ${last.at}` : '';
+  $('coveredText').textContent = last && state.covered ? `${last.kind === 'input' ? 'Input' : 'App'} “${last.id}” is open (pretend)` : 'Something covers the launcher';
+  $('covered').classList.toggle('on', state.covered);
+  $('weather').value = state.weather;
+  $('indoor').value = state.indoor;
+  $('pihole').value = state.pihole;
+  $('mode').textContent = state.snapshot ? 'Using the TV snapshot' : 'Demo list: run dev/snapshot.py with the TV on';
+}
+setInterval(poll, 1000);
+poll(); inputs(); fit();
+</script>
+</body>
+</html>
