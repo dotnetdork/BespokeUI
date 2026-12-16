@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and help
+    url: https://github.com/dotnetdork/BespokeUI/discussions
+    about: Ask how to install, set up or use BespokeUI.
+  - name: Report a security or privacy problem
+    url: https://github.com/dotnetdork/BespokeUI/security/advisories/new
+    about: Privately, so it can be fixed before anyone else knows about it.

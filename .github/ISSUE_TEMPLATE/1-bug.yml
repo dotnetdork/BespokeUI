@@ -1,0 +1,69 @@
+name: Bug report
+description: Something on the Home screen doesn't work or looks wrong.
+labels: [bug, needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting this. Please don't post a security or privacy problem here: see [SECURITY.md](https://github.com/dotnetdork/BespokeUI/blob/main/SECURITY.md) to report it privately.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to make it happen
+      placeholder: |
+        1. Open Settings
+        2. Turn off the weather
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: tv
+    attributes:
+      label: TV model
+      placeholder: e.g. LG OLED55B8PUA
+    validations:
+      required: true
+  - type: input
+    id: webos
+    attributes:
+      label: webOS version
+      description: On the TV, Settings, then All Settings, General, About This TV.
+      placeholder: e.g. 4.4.3
+    validations:
+      required: true
+  - type: input
+    id: glasshouse
+    attributes:
+      label: Glasshouse version
+      placeholder: e.g. 0.178.0
+    validations:
+      required: true
+  - type: input
+    id: bespokeui
+    attributes:
+      label: BespokeUI version
+      placeholder: e.g. 0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: extras
+    attributes:
+      label: Optional parts in use
+      multiple: true
+      options:
+        - Own location for the weather (config.js)
+        - Pi helper (Nest or Pi-hole widgets)
+        - A theme pack with my own pictures
+        - None of these
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Screenshots, photos of the screen or a video help. Leave out your home location and your network addresses.
