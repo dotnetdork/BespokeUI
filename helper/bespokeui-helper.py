@@ -44,6 +44,7 @@ IDLE_SECONDS = 10         # a connection whose request isn't in by then is close
 STALE_SECONDS = 90        # while a refresh runs, older readings than this aren't handed out
 # The launcher page on the TV, whatever port Glasshouse uses.
 LAUNCHER_ORIGIN = re.compile(r'^http://(localhost|127\.0\.0\.1)(:\d{1,5})?$')
+LAUNCHER_HOSTS = {'localhost': 'http://localhost', '127.0.0.1': 'http://127.0.0.1'}
 # Names (not addresses) the TV may use for this Pi, from the service file, e.g. "pi.hole,pihole".
 HOSTNAMES = set(n.strip().lower().rstrip('.') for n in os.environ.get('BESPOKEUI_HOSTNAMES', '').split(',') if n.strip())
 
@@ -402,9 +403,13 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Cache-Control', 'no-store')
         # The launcher is a page on the TV (another origin), so it needs leave to read this,
         # and only it gets that leave: other pages' browsers keep the answer from them.
+        # The header is rebuilt from fixed text and a number, never copied from the request.
         origin = self.headers.get('Origin') or ''
-        if LAUNCHER_ORIGIN.fullmatch(origin):
-            self.send_header('Access-Control-Allow-Origin', origin)
+        allowed = LAUNCHER_ORIGIN.fullmatch(origin)
+        if allowed:
+            port = allowed.group(2)
+            self.send_header('Access-Control-Allow-Origin', LAUNCHER_HOSTS[allowed.group(1)] +
+                             (':%d' % int(port[1:]) if port else ''))
         elif origin and origin not in REFUSED_ORIGINS and len(REFUSED_ORIGINS) < 20:
             REFUSED_ORIGINS.add(origin)   # if this is the launcher, the widgets stay empty
             log('refused a page at', origin[:100], '(only the launcher at http://localhost may read this)')
