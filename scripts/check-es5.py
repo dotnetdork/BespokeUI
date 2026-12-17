@@ -59,17 +59,25 @@ def main(path):
     def line_of(pos):
         return html[:pos].count('\n') + 1
 
-    for m in re.finditer(r'<script>(.*?)</script>', html, re.S):
-        start = line_of(m.start(1))
-        for i, line in enumerate(m.group(1).split('\n')):
+    # Every inline script, however its tag is written (<script defer>, <SCRIPT>...).
+    # Skipped: a tag with src= (no code of its own; the file it names is checked on its own
+    # run) and one whose type isn't JavaScript (JSON or a template, which the TV never runs).
+    for m in re.finditer(r'<script\b([^>]*)>(.*?)</script\b[^>]*>', html, re.S | re.I):
+        attrs = m.group(1)
+        kind = re.search(r'(?<![\w-])type\s*=\s*["\']?([^"\'\s>]*)', attrs, re.I)
+        if re.search(r'(?<![\w-])src\s*=', attrs, re.I) or (
+                kind and kind.group(1).lower() not in ('', 'text/javascript', 'application/javascript')):
+            continue
+        start = line_of(m.start(2))
+        for i, line in enumerate(m.group(2).split('\n')):
             code = re.sub(r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"", "''", line)
             code = re.sub(r'//.*$', '', code)
             for rx, what in JS:
                 if re.search(rx, code):
                     found.append((start + i, what))
 
-    blocks = [(m.start(1), m.group(1)) for m in re.finditer(r'<style[^>]*>(.*?)</style>', html, re.S)]
-    blocks += [(m.start(1), '{' + m.group(1) + '}') for m in re.finditer(r'\sstyle="([^"]*)"', html)]
+    blocks = [(m.start(1), m.group(1)) for m in re.finditer(r'<style\b[^>]*>(.*?)</style\b[^>]*>', html, re.S | re.I)]
+    blocks += [(m.start(1), '{' + m.group(1) + '}') for m in re.finditer(r'\sstyle="([^"]*)"', html, re.I)]
     for at, css in blocks:
         # Comments blanked out, keeping line numbers.
         css = re.sub(r'/\*.*?\*/', lambda c: re.sub(r'[^\n]', ' ', c.group(0)), css, flags=re.S)
