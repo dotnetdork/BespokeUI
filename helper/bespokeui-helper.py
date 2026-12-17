@@ -11,10 +11,19 @@ systemd hands over as the credential "pihole-password" (see bespokeui-helper.ser
 The Nest is read from the Matter server on this Pi (matter-server.service), which keeps
 the thermostat's latest readings; asking it doesn't wake the Nest. Both are only read,
 never changed. Python's standard library only.
+
+Only the TV's launcher page may read the answers in a browser: it's served from
+http://localhost:<Glasshouse's port> on the TV, so only a localhost Origin gets leave
+(CORS). A request must name the Pi by its address, so a web page can't reach the helper
+by pointing a name of its own at the Pi (DNS rebinding); to use a name in config.js
+instead, list it in BESPOKEUI_HOSTNAMES (docs/HELPER.md).
 """
 import base64
+import ipaddress
 import json
 import os
+import re
+import signal
 import socket
 import struct
 import sys
@@ -27,8 +36,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PORT = 8099
 PIHOLE_API = 'http://127.0.0.1/api'
 CACHE_SECONDS = 30        # the TV asks every 30 seconds; this only guards against bursts
+RETRY_SECONDS = 15        # after a failed reading, how long to answer 503 before trying again
 TIMEOUT = 8
 MATTER = ('127.0.0.1', 5580)   # matter-server's WebSocket, on this Pi only
+MAX_CLIENTS = 16          # requests handled at once; more are closed (the TV asks again in 30 s)
+IDLE_SECONDS = 10         # a connection whose request isn't in by then is closed
+STALE_SECONDS = 90        # while a refresh runs, older readings than this aren't handed out
+# The launcher page on the TV, whatever port Glasshouse uses.
+LAUNCHER_ORIGIN = re.compile(r'^http://(localhost|127\.0\.0\.1)(:\d{1,5})?$')
+# Names (not addresses) the TV may use for this Pi, from the service file, e.g. "pi.hole,pihole".
+HOSTNAMES = set(n.strip().lower().rstrip('.') for n in os.environ.get('BESPOKEUI_HOSTNAMES', '').split(',') if n.strip())
 
 
 def log(*parts):
@@ -46,14 +63,62 @@ def read_password():
         return ''
 
 
+class Feed:
+    """One reading (Pi-hole's or the Nest's), kept for CACHE_SECONDS.
+
+    Only one request at a time fetches a new reading, and nothing else waits on it:
+    the others get the last reading, with its age, while the fetch runs (or wait for
+    the very first one, or one that's grown too old). A failed fetch is remembered for RETRY_SECONDS, so a Pi-hole
+    or Matter server that's down isn't asked again by every request."""
+
+    def __init__(self, fetch):
+        self.fetch = fetch
+        self.fetching = threading.Lock()    # held by the one request fetching
+        # (reading, when, error, when it failed): replaced whole, so a reader never sees half
+        self.state = (None, 0.0, None, 0.0)
+
+    def _fresh(self):
+        """The kept reading and its age if it's still good, else None; raises a recent failure."""
+        value, at, error, failed_at = self.state
+        now = time.time()
+        if value is not None and now - at < CACHE_SECONDS:
+            return value, now - at
+        if error is not None and now - failed_at < RETRY_SECONDS:
+            raise RuntimeError('%s (remembered from %ds ago)' % (error, now - failed_at))
+        return None
+
+    def read(self):
+        """(reading, age in seconds); raises when there's no reading to give."""
+        fresh = self._fresh()
+        if fresh:
+            return fresh
+        if not self.fetching.acquire(blocking=False):
+            value, at = self.state[0], self.state[1]
+            if value is not None and time.time() - at < STALE_SECONDS:
+                return value, time.time() - at          # being refreshed: the last one meanwhile
+            if not self.fetching.acquire(timeout=TIMEOUT * 4):
+                raise RuntimeError('still waiting for a reading')
+        try:
+            fresh = self._fresh()                       # another request may have just fetched it
+            if fresh:
+                return fresh
+            try:
+                value = self.fetch()
+            except Exception as e:
+                self.state = (self.state[0], self.state[1], e, time.time())
+                raise
+            self.state = (value, time.time(), None, 0.0)
+            return value, 0.0
+        finally:
+            self.fetching.release()
+
+
 class PiHole:
-    """One API session, kept and reused; a new one only when Pi-hole says the old one ended."""
+    """One API session, kept and reused; a new one only when Pi-hole says the old one ended.
+    Called by one Feed, so by one request at a time."""
 
     def __init__(self):
         self.sid = None
-        self.lock = threading.Lock()
-        self.cached = None
-        self.cached_at = 0.0
 
     def _call(self, method, path, body=None):
         data = json.dumps(body).encode() if body is not None else None
@@ -95,39 +160,34 @@ class PiHole:
             raise RuntimeError('%s answered %s' % (path, status))
         return d
 
-    def read(self):
-        with self.lock:
-            now = time.time()
-            if self.cached and now - self.cached_at < CACHE_SECONDS:
-                return self.cached, now - self.cached_at
-            summary = self._get('/stats/summary')
-            blocking = self._get('/dns/blocking')
-            q = summary.get('queries') or {}
-            out = {
-                'total': q.get('total'),
-                'blocked': q.get('blocked'),
-                'blocking': blocking.get('blocking') == 'enabled',
-                'cached': q.get('cached'),
-                'clients': (summary.get('clients') or {}).get('active'),
-                'domains': q.get('unique_domains'),
-                'gravity': (summary.get('gravity') or {}).get('domains_being_blocked'),
-            }
-            # Average answer time from the upstream servers, weighted by how often each was
-            # used; the cache and blocklist entries (no real upstream) are left out.
-            try:
-                ups = self._get('/stats/upstreams').get('upstreams') or []
-                n = t = 0
-                for u in ups:
-                    resp = (u.get('statistics') or {}).get('response') or 0
-                    if (u.get('port') or -1) > 0 and resp > 0 and u.get('count'):
-                        n += u['count']
-                        t += u['count'] * resp
-                if n:
-                    out['replyMs'] = round(t / n * 1000, 1)
-            except (RuntimeError, OSError, ValueError) as e:
-                log('pihole: no answer times:', e)
-            self.cached, self.cached_at = out, now
-            return out, 0.0
+    def fetch(self):
+        summary = self._get('/stats/summary')
+        blocking = self._get('/dns/blocking')
+        q = summary.get('queries') or {}
+        out = {
+            'total': q.get('total'),
+            'blocked': q.get('blocked'),
+            'blocking': blocking.get('blocking') == 'enabled',
+            'cached': q.get('cached'),
+            'clients': (summary.get('clients') or {}).get('active'),
+            'domains': q.get('unique_domains'),
+            'gravity': (summary.get('gravity') or {}).get('domains_being_blocked'),
+        }
+        # Average answer time from the upstream servers, weighted by how often each was
+        # used; the cache and blocklist entries (no real upstream) are left out.
+        try:
+            ups = self._get('/stats/upstreams').get('upstreams') or []
+            n = t = 0
+            for u in ups:
+                resp = (u.get('statistics') or {}).get('response') or 0
+                if (u.get('port') or -1) > 0 and resp > 0 and u.get('count'):
+                    n += u['count']
+                    t += u['count'] * resp
+            if n:
+                out['replyMs'] = round(t / n * 1000, 1)
+        except (RuntimeError, OSError, ValueError) as e:
+            log('pihole: no answer times:', e)
+        return out
 
     def logout(self):
         if self.sid:
@@ -138,6 +198,7 @@ class PiHole:
 
 
 PIHOLE = PiHole()
+PIHOLE_FEED = Feed(PIHOLE.fetch)
 
 
 class MatterSocket:
@@ -230,11 +291,6 @@ SYSTEM_MODE = {0: 'off', 1: 'heatcool', 3: 'cool', 4: 'heat', 5: 'heat'}   # 5: 
 
 
 class Nest:
-    def __init__(self):
-        self.lock = threading.Lock()
-        self.cached = None
-        self.cached_at = 0.0
-
     def _nodes(self):
         ws = MatterSocket()
         try:
@@ -253,52 +309,90 @@ class Nest:
         finally:
             ws.close()
 
-    def read(self):
-        with self.lock:
-            now = time.time()
-            if self.cached and now - self.cached_at < CACHE_SECONDS:
-                return self.cached, now - self.cached_at
-            for node in self._nodes():
-                a = node.get('attributes') or {}
-                ep = next((k.split('/')[0] for k in a if k.endswith('/513/0')), None)
-                if ep is None:
-                    continue  # not a thermostat
-                # matter-server keeps a live subscription to the Nest and marks it unavailable
-                # when that lapses, so a Nest that goes quiet answers 503 here, not old numbers.
-                if not node.get('available'):
-                    raise RuntimeError('the thermostat is not answering Matter')
-                at = lambda c, n: a.get('%s/%d/%d' % (ep, c, n))
-                hundredths = lambda v: round(v / 100.0, 2) if isinstance(v, (int, float)) else None
-                temp = hundredths(at(513, 0))
-                if temp is None:
-                    raise RuntimeError('the thermostat has no temperature')
-                out = {'temp': temp, 'age': 0}
-                raw = at(513, 28)
-                mode = SYSTEM_MODE.get(raw)
-                if mode:
-                    out['mode'] = mode
-                elif raw is not None:
-                    out['modeRaw'] = raw   # a mode not in SYSTEM_MODE: the TV shows NEST-2
-                if mode in ('heat', 'heatcool') and hundredths(at(513, 18)) is not None:
-                    out['heatTo'] = hundredths(at(513, 18))
-                if mode in ('cool', 'heatcool') and hundredths(at(513, 17)) is not None:
-                    out['coolTo'] = hundredths(at(513, 17))
-                running = at(513, 41)   # heat stages are bits 0 and 3, cool stages 1 and 4
-                if isinstance(running, int):
-                    out['running'] = 'heat' if running & 0x09 else 'cool' if running & 0x12 else 'idle'
-                humidity = hundredths(a.get('%s/1029/0' % ep))
-                if humidity is not None:
-                    out['humidity'] = humidity
-                self.cached, self.cached_at = out, now
-                return out, 0.0
-            raise RuntimeError('no thermostat linked to the Matter server')
+    def fetch(self):
+        for node in self._nodes():
+            a = node.get('attributes') or {}
+            ep = next((k.split('/')[0] for k in a if k.endswith('/513/0')), None)
+            if ep is None:
+                continue  # not a thermostat
+            # matter-server keeps a live subscription to the Nest and marks it unavailable
+            # when that lapses, so a Nest that goes quiet answers 503 here, not old numbers.
+            if not node.get('available'):
+                raise RuntimeError('the thermostat is not answering Matter')
+            at = lambda c, n: a.get('%s/%d/%d' % (ep, c, n))
+            hundredths = lambda v: round(v / 100.0, 2) if isinstance(v, (int, float)) else None
+            temp = hundredths(at(513, 0))
+            if temp is None:
+                raise RuntimeError('the thermostat has no temperature')
+            out = {'temp': temp, 'age': 0}
+            raw = at(513, 28)
+            mode = SYSTEM_MODE.get(raw)
+            if mode:
+                out['mode'] = mode
+            elif raw is not None:
+                out['modeRaw'] = raw   # a mode not in SYSTEM_MODE: the TV shows NEST-2
+            if mode in ('heat', 'heatcool') and hundredths(at(513, 18)) is not None:
+                out['heatTo'] = hundredths(at(513, 18))
+            if mode in ('cool', 'heatcool') and hundredths(at(513, 17)) is not None:
+                out['coolTo'] = hundredths(at(513, 17))
+            running = at(513, 41)   # heat stages are bits 0 and 3, cool stages 1 and 4
+            if isinstance(running, int):
+                out['running'] = 'heat' if running & 0x09 else 'cool' if running & 0x12 else 'idle'
+            humidity = hundredths(a.get('%s/1029/0' % ep))
+            if humidity is not None:
+                out['humidity'] = humidity
+            return out
+        raise RuntimeError('no thermostat linked to the Matter server')
 
 
-NEST = Nest()
+NEST_FEED = Feed(Nest().fetch)
+
+
+def host_ok(host):
+    """True when the Host header names this Pi by address (or localhost, or a name listed in
+    BESPOKEUI_HOSTNAMES). A web page that points a name of its own at the Pi (DNS rebinding)
+    sends that name, so it's refused. No Host at all (HTTP/1.0, not a browser) is let through."""
+    if not host:
+        return True
+    name = host.strip().lower()
+    if name.startswith('[') and ']' in name:
+        name = name[1:name.index(']')]          # [IPv6]:port
+    elif name.count(':') == 1:
+        name = name.rsplit(':', 1)[0]           # name:port or IPv4:port
+    name = name.rstrip('.')                     # 'pi.hole.' is 'pi.hole'
+    if name == 'localhost' or name in HOSTNAMES:
+        return True
+    try:
+        ipaddress.ip_address(name)
+        return True
+    except ValueError:
+        return False
+
+
+REFUSED_ORIGINS = set()   # page addresses refused leave so far, each logged once
 
 
 class Handler(BaseHTTPRequestHandler):
     server_version = 'bespokeui-helper'
+    timeout = IDLE_SECONDS   # closes a connection that goes quiet while sending its request
+
+    def handle(self):
+        # And one that sends its request a byte at a time: the whole request has IDLE_SECONDS.
+        self.deadline = threading.Timer(IDLE_SECONDS, self.cut)
+        self.deadline.daemon = True
+        self.deadline.start()
+        try:
+            super().handle()
+        except OSError:
+            pass                 # cut off, or the TV hung up: nothing to answer
+        finally:
+            self.deadline.cancel()
+
+    def cut(self):
+        try:
+            self.connection.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
 
     def send(self, code, body):
         data = json.dumps(body).encode()
@@ -306,23 +400,33 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(data)))
         self.send_header('Cache-Control', 'no-store')
-        # The launcher is a page on the TV (another origin), so it needs leave to read this.
-        self.send_header('Access-Control-Allow-Origin', '*')
+        # The launcher is a page on the TV (another origin), so it needs leave to read this,
+        # and only it gets that leave: other pages' browsers keep the answer from them.
+        origin = self.headers.get('Origin') or ''
+        if LAUNCHER_ORIGIN.fullmatch(origin):
+            self.send_header('Access-Control-Allow-Origin', origin)
+        elif origin and origin not in REFUSED_ORIGINS and len(REFUSED_ORIGINS) < 20:
+            REFUSED_ORIGINS.add(origin)   # if this is the launcher, the widgets stay empty
+            log('refused a page at', origin[:100], '(only the launcher at http://localhost may read this)')
+        self.send_header('Vary', 'Origin')
         self.end_headers()
         self.wfile.write(data)
 
     def do_GET(self):
+        self.deadline.cancel()   # the request is in; the answer may take longer
+        if not host_ok(self.headers.get('Host')):
+            return self.send(403, {'ok': False, 'error': 'use the Pi\'s address, or list this name in BESPOKEUI_HOSTNAMES'})
         path = self.path.split('?', 1)[0]
         if path == '/pihole':
             try:
-                d, age = PIHOLE.read()
+                d, age = PIHOLE_FEED.read()
                 return self.send(200, dict(d, age=round(age)))
             except Exception as e:  # any failure is a miss for the TV, never a crash here
                 log('pihole:', e)
                 return self.send(503, {'ok': False, 'error': 'Pi-hole not readable'})
         if path == '/indoor':
             try:
-                d, age = NEST.read()
+                d, age = NEST_FEED.read()
                 return self.send(200, dict(d, age=round(age)))
             except Exception as e:  # a miss for the TV, never a crash here
                 log('nest:', e)
@@ -335,16 +439,43 @@ class Handler(BaseHTTPRequestHandler):
         pass  # one line per request every 30 seconds would only fill the journal
 
 
+class Server(ThreadingHTTPServer):
+    """At most MAX_CLIENTS requests at once, so stuck connections can't pile up threads."""
+    daemon_threads = True
+
+    def __init__(self, *args):
+        self.slots = threading.BoundedSemaphore(MAX_CLIENTS)
+        super().__init__(*args)
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)   # busy: drop it; the TV asks again in 30 seconds
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self.slots.release()             # the thread never started
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
+
+
 def main():
-    server = ThreadingHTTPServer(('0.0.0.0', PORT), Handler)
-    server.daemon_threads = True
+    server = Server(('0.0.0.0', PORT), Handler)
+    # systemd's stop (SIGTERM): end serve_forever from another thread (shutdown waits for it),
+    # then log out below. A second signal does the same again, so it can't cut the logout short.
+    signal.signal(signal.SIGTERM, lambda signum, frame: threading.Thread(target=server.shutdown, daemon=True).start())
     log('bespokeui-helper listening on port %d' % PORT)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
-        PIHOLE.logout()
+        PIHOLE.logout()   # ends the Pi-hole session rather than leaving it open
 
 
 if __name__ == '__main__':
