@@ -524,11 +524,14 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   function savePrefs(now, layout) {
     if (layout) prefsRev++;
     clearTimeout(prefsTimer);
-    prefsTimer = setTimeout(function () { prefsTimer = null; store('prefs', prefs); }, now ? 0 : 1500);
+    prefsTimer = setTimeout(function () { prefsTimer = null; storePrefs(); }, now ? 0 : 1500);
   }
   // A change still waiting to be saved is saved at once: when Settings closes, or when the
-  // launcher is covered or the TV goes to sleep, so switching off then can't lose it.
-  function flushPrefs() { if (prefsTimer) { clearTimeout(prefsTimer); prefsTimer = null; store('prefs', prefs); } }
+  // launcher is covered or the TV goes to sleep, so switching off then can't lose it. So is
+  // one that didn't save after both tries (prefsUnsaved).
+  var prefsUnsaved = false;
+  function flushPrefs() { if (prefsTimer || prefsUnsaved) { clearTimeout(prefsTimer); prefsTimer = null; storePrefs(); } }
+  function storePrefs() { prefsUnsaved = false; store('prefs', prefs, function () { prefsUnsaved = true; }); }
   window.addEventListener('pagehide', flushPrefs);
   function has(list, v) { for (var i = 0; i < list.length; i++) if (list[i] === v) return true; return false; }
   function drop(list, v) { for (var i = list.length - 1; i >= 0; i--) if (list[i] === v) list.splice(i, 1); }
@@ -539,7 +542,28 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   }
 
   function vh(n) { return n * window.innerHeight / 100; }
-  function store(key, value) { if (G && G.storage) G.storage.set(key, value, function () {}); }
+  // Saves a value in Glasshouse's storage. A save that fails (Glasshouse not answering, an
+  // error, or its 256 KB cap) is tried once more SAVE_RETRY later, with the value as it was,
+  // unless a newer value for the same key has been saved since; if that fails too,
+  // failed(err) is called. Logging the failures waits for the event log (#33).
+  var SAVE_RETRY = 30000, saving = {};
+  function store(key, value, failed) {
+    if (!G || !G.storage) return;
+    var n = saving[key] = (saving[key] || 0) + 1;
+    // A copy, as the caller's object can change before the retry.
+    if (value && typeof value === 'object') value = JSON.parse(JSON.stringify(value));
+    send(true);
+    function send(first) {
+      var back = false;
+      function answer(err) { if (back) return; back = true; if (err) missed(first, err); }
+      try { G.storage.set(key, value, answer); } catch (e) { answer(e); }
+    }
+    function missed(first, err) {
+      if (saving[key] !== n) return;
+      if (first) setTimeout(function () { if (saving[key] === n) send(false); }, SAVE_RETRY);
+      else if (failed) failed(err);
+    }
+  }
   // A short message where the chosen tile's name goes, for four seconds or until the next key.
   var msg = '', msgTimer = null;
   function say(text) {
@@ -2895,7 +2919,8 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     var s = JSON.stringify(n);
     if (s === lastNote) return;
     lastNote = s;
-    store('resume', n);
+    // Not saved after both tries: closing the page tries it again.
+    store('resume', n, function () { if (lastNote === s) lastNote = ''; });
     function first(a) { return a && a.length ? [a[0]] : undefined; }
   }
   function meteoFor() { return PLACE.lat + ',' + PLACE.lon + ',' + (PLACE.fahrenheit ? 'F' : 'C'); }
