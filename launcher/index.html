@@ -424,6 +424,8 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   // Where the weather is for. Open-Meteo is asked at most every 30 minutes.
   var PLACE = CONFIG.place || {};
   if (PLACE.fahrenheit !== false) PLACE.fahrenheit = true;
+  // Plain HTTP to Open-Meteo, for TVs whose HTTPS can't reach it: off unless set to true.
+  PLACE.plainHttp = PLACE.plainHttp === true;
   var HAS_PLACE = typeof PLACE.lat === 'number' && typeof PLACE.lon === 'number';
   // The indoor temperature: a small helper on the home network reads it from the Nest
   // and answers here (docs/HELPER.md). Asked every 30 seconds. null leaves the corner empty.
@@ -1213,7 +1215,8 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     61: 'Light rain', 63: 'Rain', 65: 'Heavy rain', 66: 'Freezing rain', 67: 'Freezing rain',
     71: 'Light snow', 73: 'Snow', 75: 'Heavy snow', 77: 'Snow grains', 80: 'Showers', 81: 'Showers', 82: 'Heavy showers',
     85: 'Snow showers', 86: 'Heavy snow showers', 95: 'Thunderstorms', 96: 'Thunderstorms, hail', 99: 'Thunderstorms, hail' };
-  var meteo = null, meteoAt = 0, meteoFailedAt = 0, meteoPlain = false;
+  var meteo = null, meteoAt = 0, meteoFailedAt = 0, meteoBusy = false;
+  var METEO_FRESH = 30 * 60000, METEO_RETRY = 10 * 60000, METEO_OLD = 2 * 3600000;
 
   function deg(n) { return Math.round(n) + '\u00b0'; }
   function esc(s) { return String(s).replace(/[&<>]/g, function (c) { return c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;'; }); }
@@ -1325,11 +1328,12 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     'snowy-rainy': 'snow', snowy: 'snow', 'lightning-rainy': 'storm', lightning: 'storm', hail: 'storm' };
 
   // Icon, temperature and condition; under them the day's high / low, and the
-  // chance of rain when it is worth knowing.
+  // chance of rain when it is worth knowing. unit is the letter after the degree sign:
+  // left out, the one config.js asks Open-Meteo for; '' for none.
   var lastWeather = '', weatherArgs = null;
   // What the weather can show besides the temperature; Settings turns each on or off.
   var WX_PARTS = [['icon', 'Icon'], ['hilo', 'High and low'], ['rain', 'Rain chance']];
-  function showWeather(ico, temp, cond, hi, lo, rain) {
+  function showWeather(ico, temp, cond, hi, lo, rain, unit) {
     var el = document.getElementById('weather');
     weatherArgs = arguments;
     if (temp === null || prefs.wxOff) { el.className = ''; el.innerHTML = ''; lastWeather = ''; return; }
@@ -1338,8 +1342,9 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     if (hi !== null) { if (part('hilo')) sub += deg(hi) + ' <span class="lo">/ ' + deg(lo) + '</span>'; }
     else if (cond) sub += esc(cond);
     if (part('rain') && rain !== null && rain >= 20) sub += DROP + rain + '%';
+    if (unit === undefined) unit = PLACE.fahrenheit ? 'F' : 'C';
     var html = '<div class="now">' + (part('icon') ? '<span class="ico">' + icon(ico) + '</span>' : '') + '<span class="temp">' + deg(temp) +
-      '<span class="unit">' + (PLACE.fahrenheit ? 'F' : 'C') + '</span></span></div><div class="sub">' + sub + '</div>';
+      (unit ? '<span class="unit">' + unit + '</span>' : '') + '</span></div><div class="sub">' + sub + '</div>';
     if (html === lastWeather) return;
     lastWeather = html;
     el.innerHTML = html;
@@ -1354,10 +1359,10 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     showWeather(iconOfCode(c.weather_code, c.is_day), c.temperature_2m, WMO[c.weather_code] || '', hi, lo, rain);
   }
 
-  // HTTPS first; webOS 3's certificate list is too old for Open-Meteo's, so
-  // then plain HTTP (public weather, nothing private is sent).
+  // HTTPS first, every time. webOS 3's certificate list is too old for Open-Meteo's, so with
+  // place.plainHttp on, plain HTTP next: that sends the latitude and longitude (your home)
+  // unencrypted. With it off, Glasshouse's own weather stands in.
   function fetchMeteo(done, plain) {
-    plain = plain || meteoPlain;
     var url = (plain ? 'http' : 'https') + '://api.open-meteo.com/v1/forecast?latitude=' + PLACE.lat + '&longitude=' + PLACE.lon +
       '&current=temperature_2m,weather_code,is_day' +
       '&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=1&timezone=auto' +
@@ -1368,12 +1373,12 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     x.onload = function () {
       var d = null;
       try { d = JSON.parse(x.responseText); } catch (e) {}
-      if (x.status === 200 && d && d.current && typeof d.current.temperature_2m === 'number') { meteo = d; meteoAt = new Date().getTime(); meteoFailedAt = 0; meteoPlain = !!plain; }
+      if (x.status === 200 && d && d.current && typeof d.current.temperature_2m === 'number') { meteo = d; meteoAt = new Date().getTime(); meteoFailedAt = 0; }
       else meteoFailedAt = new Date().getTime();
       done();
     };
     x.onerror = x.ontimeout = function () {
-      if (!plain) return fetchMeteo(done, true);
+      if (!plain && PLACE.plainHttp) return fetchMeteo(done, true);
       meteoFailedAt = new Date().getTime(); done();
     };
     x.send();
@@ -1384,16 +1389,28 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     G.weather(function (err, w) {
       if (err || !w || typeof w.temp !== 'number') { showWeather(null, null); return; }
       var cond = w.condition ? String(w.condition).replace(/partlycloudy/, 'partly cloudy').replace(/clear-night/, 'clear').replace(/-/g, ', ') : '';
-      showWeather(HA_ICON[w.condition] || 'cloud', w.temp, cond.charAt(0).toUpperCase() + cond.slice(1), null, null, null);
+      // Glasshouse picks C or F by the place's country; a launcher isn't always told which.
+      var unit = w.unit === 'F' || w.unit === 'C' ? w.unit : '';
+      showWeather(HA_ICON[w.condition] || 'cloud', w.temp, cond.charAt(0).toUpperCase() + cond.slice(1), null, null, null, unit);
     });
   }
 
+  // Open-Meteo's reading, asked for every 30 minutes; after a failure, again in 10. Until
+  // then the last reading stays up, but after 2 hours with none newer Glasshouse's stands in,
+  // so an old one never passes for today's. One request at a time: a slow one can take 10 s,
+  // or 20 with plainHttp, so with nothing to show yet Glasshouse's reading fills in meanwhile.
   function weather() {
     var now = new Date().getTime();
-    if (meteo && now - meteoAt < 30 * 60000) { fromMeteo(meteo); return; }
-    if (!HAS_PLACE || meteo === null && meteoFailedAt && now - meteoFailedAt < 10 * 60000) { fromGlasshouse(); return; }
-    if (meteoFailedAt && now - meteoFailedAt < 10 * 60000) { fromMeteo(meteo); return; }
-    fetchMeteo(function () { if (meteo) fromMeteo(meteo); else fromGlasshouse(); });
+    if (!HAS_PLACE) { fromGlasshouse(); return; }
+    if (meteo && now - meteoAt < METEO_FRESH) { fromMeteo(meteo); return; }
+    if (meteoBusy) return;
+    if (meteoFailedAt && now - meteoFailedAt < METEO_RETRY) { meteoOrGlasshouse(); return; }
+    meteoBusy = true;
+    if (!meteo) fromGlasshouse();
+    fetchMeteo(function () { meteoBusy = false; meteoOrGlasshouse(); });
+  }
+  function meteoOrGlasshouse() {
+    if (meteo && new Date().getTime() - meteoAt < METEO_OLD) fromMeteo(meteo); else fromGlasshouse();
   }
 
   // ---- Corner feeds: the Nest and Pi-hole, both passed on by a helper on the Pi ----

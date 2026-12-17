@@ -4,7 +4,10 @@
 window.BESPOKE = {
   // Where the weather is for, in decimal degrees (lat: 40.7128, lon: -74.006).
   // Leave them null to use Glasshouse's own weather reading instead.
-  place: { lat: null, lon: null, fahrenheit: true },
+  // plainHttp: older TVs (webOS 3 and some 4) can't reach Open-Meteo over HTTPS. Set it to
+  // true to ask over plain HTTP then, which sends these coordinates (your home) unencrypted
+  // across the internet. Left false, those TVs show Glasshouse's weather instead.
+  place: { lat: null, lon: null, fahrenheit: true, plainHttp: false },
 
   // The Pi helper's addresses (docs/HELPER.md), such as 'http://192.168.1.10:8099/indoor'.
   // null leaves that corner widget out.

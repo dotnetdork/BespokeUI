@@ -56,8 +56,11 @@ Pi-hole telling you, not a BespokeUI problem; turn blocking back on in Pi-hole.
 
 **The weather doesn't match Open-Meteo's, or shows no high and low.** When Open-Meteo can't
 be reached, or `place` in `launcher/config.js` has no latitude and longitude, the launcher
-shows Glasshouse's own weather instead, which has less detail. Check the coordinates and
-that the TV can reach the internet. It tries Open-Meteo again after 10 minutes.
+shows Glasshouse's own weather instead, which has less detail and no C or F after the
+degree sign. Check the coordinates and that the TV can reach the internet. It tries
+Open-Meteo again after 10 minutes, and keeps its last reading up for up to 2 hours
+meanwhile. On webOS 3 and some 4 TVs, Open-Meteo works only with `plainHttp: true` in
+`place` (see [INSTALL.md](INSTALL.md)).
 
 ## The launcher
 
