@@ -18,7 +18,9 @@ function ask(base, method, path, headers, body) {
 module.exports = async (base, { ok }) => {
   console.log('-- Preview server: who it answers');
   const own = base;                          // http://localhost:<port>
-  const cfg = '/home/launcher/config.js';
+  // Any file works: every request passes the same check first. index.html is always there
+  // (config.js is private and git-ignored, so CI has none).
+  const cfg = '/home/launcher/index.html';
   const cases = [
     ['a tool such as curl (no browser headers)', 'GET', cfg, {}, 200],
     ['at 127.0.0.1 instead of localhost', 'GET', cfg, { Host: '127.0.0.1:' + new URL(base).port, 'Sec-Fetch-Site': 'same-origin' }, 200],
