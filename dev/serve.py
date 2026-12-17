@@ -228,22 +228,46 @@ class Handler(BaseHTTPRequestHandler):
 
     def local(self):
         """True for a request from this computer's own pages. Being bound to 127.0.0.1 keeps
-        other machines out, but not a page in this computer's browser: a site that points its
-        own name at 127.0.0.1 (DNS rebinding) still arrives under that name, so any other Host
-        is refused. A request from another site's page that carries that site's Origin (as a
-        cross-site POST does) is refused too."""
+        other machines out, but not a page in this computer's browser, so a request must pass
+        all of these:
+        - Host: a site that points its own name at 127.0.0.1 (DNS rebinding) still arrives
+          under that name, so any other Host is refused.
+        - Origin: a cross-site fetch or POST carries the other site's Origin.
+        - Sec-Fetch-Site: a page elsewhere that loads a file here with <script src> or <img>
+          sends no Origin at all, but the browser marks the request cross-site (or same-site,
+          from another port on localhost). Only same-origin (the preview's own pages) and none
+          (typed in the address bar) pass. Tools like curl send none of these headers.
+        - Referer: the page it came from, when given, must be the preview's own.
+        - A browser (any User-Agent starting Mozilla, as every browser's does) must also send
+          Sec-Fetch-Site and have it say same-origin or none: a browser too old to send it
+          (before about 2023 for Safari) or a page that hides its Referer can't otherwise be
+          told apart from another site's page, so it is refused. Use a current browser.
+        Checked in parse_request, so every request is checked, whatever its method."""
         port = self.server.server_address[1]
         mine = ('127.0.0.1:%d' % port, 'localhost:%d' % port) + (('127.0.0.1', 'localhost') if port == 80 else ())
-        origin = self.headers.get('Origin')
-        if (self.headers.get('Host') or '').lower() in mine and (
-                origin is None or origin.lower() in ['http://' + h for h in mine]):
+        pages = ['http://' + h for h in mine]
+        h = self.headers
+        origin, site, referer = h.get('Origin'), h.get('Sec-Fetch-Site'), h.get('Referer')
+        browser = (h.get('User-Agent') or '').startswith('Mozilla')
+        if ((h.get('Host') or '').lower() in mine
+                and not (browser and site is None)
+                and (origin is None or origin.lower() in pages)
+                and (site is None or site.lower() in ('same-origin', 'none'))
+                and (referer is None or any(referer.lower() == p or referer.lower().startswith(p + '/') for p in pages))):
             return True
-        self.send(403, {'ok': False, 'error': 'open the preview at http://localhost:%d/' % port})
+        self.send(403, {'ok': False, 'error': 'open the preview at http://localhost:%d/ in a current browser' % port})
         return False
 
-    def do_GET(self):
+    def parse_request(self):
+        # Every request passes local() before any do_* method sees it.
+        if not super().parse_request():
+            return False
         if not self.local():
-            return
+            self.close_connection = True
+            return False
+        return True
+
+    def do_GET(self):
         url = urllib.parse.urlsplit(self.path)
         p, q = url.path, urllib.parse.parse_qs(url.query)
         if p in ('/', '/preview', '/preview.html'):
@@ -331,8 +355,6 @@ class Handler(BaseHTTPRequestHandler):
         self.send(404, {'ok': False, 'error': 'not found'})
 
     def do_POST(self):
-        if not self.local():
-            return
         p = urllib.parse.urlsplit(self.path).path
         b = self.body()
         if p == '/api/home/beat':
