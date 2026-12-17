@@ -37,19 +37,24 @@ jobs:
         run: shellcheck -s sh scripts/deploy.sh tv/60-ssh-watch helper/90-nest-neighbor
 
   helper:
-    # The Python versions Raspberry Pi OS ships: 3.9 (Bullseye), 3.11 (Bookworm), 3.13 (Trixie).
+    # The Python each Raspberry Pi OS ships, in the official Python image on the same Debian
+    # it's built on. (setup-python has no 3.9 for today's ubuntu-latest.)
     strategy:
       fail-fast: false
       matrix:
-        python: ['3.9', '3.11', '3.13']
+        include:
+          - { python: '3.9', image: 'python:3.9-slim-bullseye' }
+          - { python: '3.11', image: 'python:3.11-slim-bookworm' }
+          - { python: '3.13', image: 'python:3.13-slim-trixie' }
     name: Pi helper (Python ${{ matrix.python }})
     runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
     timeout-minutes: 5
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: ${{ matrix.python }}
       - name: Helper parses
         run: python -m py_compile helper/bespokeui-helper.py
       - name: Helper tests
