@@ -68,15 +68,18 @@ function stop(proc) {
 
 // Opens the launcher. opts: config (the object config.js sets), time (a fixed start time
 // for page.clock), route(url, route) for a test's own fakes (return true when handled),
-// settle (ms to wait after loading). CHROMIUM names a browser to use instead of Playwright's.
+// settle (ms to wait after loading), args (more browser flags), init (a script run before
+// the page's own). CHROMIUM names a browser to
+// use instead of Playwright's.
 async function open(base, opts) {
   opts = opts || {};
   const { chromium } = playwright();
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined, args: ['--mute-audio'] });
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined, args: ['--mute-audio'].concat(opts.args || []) });
   const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
   const t = { page, browser, external: [], errors: [] };
   page.on('pageerror', (e) => t.errors.push(e.message));
   if (opts.time) await page.clock.install({ time: new Date(opts.time) });
+  if (opts.init) await page.addInitScript(opts.init);
   await page.route('**/*', async (route) => {
     const u = new URL(route.request().url());
     if (opts.route && await opts.route(u, route)) return;
