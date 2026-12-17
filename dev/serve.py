@@ -14,7 +14,6 @@ Standard library only. Serves on localhost only.
 """
 import argparse
 import json
-import mimetypes
 import os
 import re
 import shutil
@@ -36,6 +35,19 @@ KIT = os.path.join(SNAP, 'home-kit.js')
 # no snapshot has been taken yet (MIT licence, github.com/rorygallagher2024/glasshouse).
 KIT_URL = 'https://raw.githubusercontent.com/rorygallagher2024/glasshouse/v0.175.0/server/assets/home-kit.js'
 STORE_LIMIT = 256 * 1024
+
+# The only kinds of file the preview serves: what the launcher, its packs and the
+# snapshot's icons use. Anything else is answered 404.
+TYPES = {
+    '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8',
+    '.txt': 'text/plain; charset=utf-8',
+    '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
+    '.gif': 'image/gif', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
+    '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf',
+    '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg',
+    '.mp4': 'video/mp4', '.webm': 'video/webm',
+}
 
 # Used until dev/snapshot.py has copied the TV's own list.
 DEMO = {
@@ -203,13 +215,35 @@ class Handler(BaseHTTPRequestHandler):
 
     def file(self, base, rel):
         path = os.path.normpath(os.path.join(base, rel))
+        ext = os.path.splitext(path)[1].lower()
+        ctype = TYPES.get(ext)
         if not path.startswith(base + os.sep) or not os.path.isfile(path):
             return self.send(404, {'ok': False, 'error': 'not found'})
+        if not ctype:
+            print('not served: %s (add its type to TYPES in dev/serve.py)' % (ext or 'a file with no extension'))
+            return self.send(404, {'ok': False, 'error': 'the preview does not serve %s files' % (ext or 'extensionless')})
         with open(path, 'rb') as f:
             data = f.read()
-        self.send(200, data, mimetypes.guess_type(path)[0] or 'application/octet-stream')
+        self.send(200, data, ctype)
+
+    def local(self):
+        """True for a request from this computer's own pages. Being bound to 127.0.0.1 keeps
+        other machines out, but not a page in this computer's browser: a site that points its
+        own name at 127.0.0.1 (DNS rebinding) still arrives under that name, so any other Host
+        is refused. A request from another site's page that carries that site's Origin (as a
+        cross-site POST does) is refused too."""
+        port = self.server.server_address[1]
+        mine = ('127.0.0.1:%d' % port, 'localhost:%d' % port) + (('127.0.0.1', 'localhost') if port == 80 else ())
+        origin = self.headers.get('Origin')
+        if (self.headers.get('Host') or '').lower() in mine and (
+                origin is None or origin.lower() in ['http://' + h for h in mine]):
+            return True
+        self.send(403, {'ok': False, 'error': 'open the preview at http://localhost:%d/' % port})
+        return False
 
     def do_GET(self):
+        if not self.local():
+            return
         url = urllib.parse.urlsplit(self.path)
         p, q = url.path, urllib.parse.parse_qs(url.query)
         if p in ('/', '/preview', '/preview.html'):
@@ -297,6 +331,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send(404, {'ok': False, 'error': 'not found'})
 
     def do_POST(self):
+        if not self.local():
+            return
         p = urllib.parse.urlsplit(self.path).path
         b = self.body()
         if p == '/api/home/beat':
