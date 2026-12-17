@@ -51,9 +51,11 @@ launcher/                the launcher; this folder is what gets zipped and uploa
 scripts/
   build.py               zips launcher/ into dist/bespokeui.zip (--release: a release zip)
   check-es5.py           flags JavaScript and CSS the TV can't run
+  check-release.py       builds the release zip and checks nothing private is in it
   deploy.sh              check, build and install on the TV over SSH
 dev/                     the preview: serve.py, snapshot.py, preview.html
 helper/                  the Pi helper for the Nest and Pi-hole widgets (docs/HELPER.md)
+tests/                   the checks pull requests run (see below): helper/ and launcher/
 ```
 
 Settings that belong to one home (location, helper address, which device is on which port)
@@ -96,6 +98,28 @@ lists a launcher from its release zip and that SHA-256
 ([how to submit one](https://github.com/rorygallagher2024/glasshouse-catalog#submitting-your-repository)).
 Its card shows `docs/preview.png`, a 1920×1080 picture of a fresh install; take a new one
 when the look changes.
+
+## Checks on pull requests
+
+Every pull request runs the checks in `.github/workflows/checks.yml`, and one that fails
+can't be merged. None of them reach a TV or a Pi, so a fix that passes still needs a look on
+a real TV.
+
+| Check | What it catches | Run it yourself |
+|---|---|---|
+| Code and release | Code the oldest TVs can't run, Python that doesn't parse, a release zip holding a private file or too big for Glasshouse, shell script mistakes | `py scripts/check-es5.py launcher/index.html` and `py scripts/check-release.py` |
+| Pi helper | The helper's rules on Python 3.9, 3.11 and 3.13 (the versions Raspberry Pi OS ships): who may read it, how it shares and retries readings, slow or idle connections | `py tests/helper/test_helper.py` |
+| Launcher tests | The launcher in headless Chromium against `dev/serve.py`, with config.js, saved settings and every other site faked: it starts, draws its tiles, and the weather rules hold | in `tests/launcher`: `npm ci`, `npx playwright install chromium`, then `npm test` |
+
+`check-release.py` builds the zip in a folder of its own, so a release zip already in
+`dist/` is left alone. Shell scripts are checked with
+[shellcheck](https://www.shellcheck.net/) on GitHub only. The launcher tests take a name to
+run just some of them (`node run.js weather`). If you already have Playwright and a Chromium
+elsewhere, skip the install and point at them: set `PLAYWRIGHT_MODULE` to the playwright
+folder and `CHROMIUM` to the browser.
+
+A fix comes with a test that fails without it, in `tests/helper/` or as a
+`tests/launcher/*.test.js` file.
 
 ## Sending a change
 

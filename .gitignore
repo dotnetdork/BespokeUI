@@ -13,3 +13,6 @@ launcher/themes/superheroes/
 CLAUDE.md
 PRODUCT.md
 .claude/research/
+
+# The launcher tests' Playwright (tests/launcher: npm ci)
+node_modules/

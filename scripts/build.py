@@ -8,6 +8,8 @@ use forward slashes, with index.html at the top.
 out stay home (config.example.js goes in as config.js instead), into
 dist/bespokeui-v<version>.zip, and prints its SHA-256 for Glasshouse's catalog. It
 stops if launcher/ has changes not yet committed.
+
+--out <folder> writes the zip there instead of dist/.
 """
 import hashlib
 import os
@@ -53,17 +55,24 @@ def working_files():
 
 
 def main():
-    release = '--release' in sys.argv[1:]
+    args = sys.argv[1:]
+    release = '--release' in args
+    folder = os.path.join(ROOT, 'dist')
+    if '--out' in args:
+        at = args.index('--out')
+        if at + 1 >= len(args) or args[at + 1].startswith('-'):
+            sys.exit('--out needs a folder.')
+        folder = os.path.abspath(args[at + 1])
     if release:
         html = open(os.path.join(SRC, 'index.html'), encoding='utf-8').read()
         found = re.search(r"var VERSION = '([^']+)'", html)
         if not found:
             sys.exit("No VERSION = '...' line in launcher/index.html.")
         version = found.group(1)
-        out = os.path.join(ROOT, 'dist', 'bespokeui-v%s.zip' % version)
+        out = os.path.join(folder, 'bespokeui-v%s.zip' % version)
         files = release_files()
     else:
-        out = OUT
+        out = os.path.join(folder, os.path.basename(OUT))
         files = working_files()
         if not os.path.exists(os.path.join(SRC, 'config.js')):
             print('Note: no launcher/config.js, so no weather location, Nest or Pi-hole (docs/INSTALL.md).')
