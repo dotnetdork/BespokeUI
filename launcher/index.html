@@ -637,11 +637,16 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     var t = theme();
     bgSchedule();
     if (!t || !t.pictures || !t.pictures.length) { clearPicture(); return; }
-    var pick = function (last, deck) {
+    // keep: the picture to show again, when the page closed only a moment ago (see saveNote).
+    var pick = function (last, deck, keep) {
       var list = t.pictures, name, i;
       if (prefs.bg === 'daily') {
         var d = new Date(), daily = heroOrder(list.slice().sort(), null, false);
         name = daily[Math.floor((d.getTime() / 86400000) - d.getTimezoneOffset() / 1440) % daily.length];
+      } else if (keep && has(list, keep)) {
+        // The round goes on from where it was; the next change takes its next picture.
+        name = keep;
+        bgDeck = deck;
       } else {
         // The round so far, without pictures the theme no longer has; a new round when it's spent.
         var still = [];
@@ -668,7 +673,9 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
       G.storage.get('backgroundsLeft', function (err2, left) {
         var deck = null;
         try { deck = err2 || !left ? null : JSON.parse(left); } catch (e) { deck = null; }
-        pick(err ? null : last, deck);
+        var keep = note && typeof note.bg === 'string' && note.bg === last ? note.bg : null;
+        if (note) note.bg = null;
+        pick(err ? null : last, deck, err ? null : keep);
       });
     });
     else pick(null, null);
@@ -1229,6 +1236,11 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     85: 'Snow showers', 86: 'Heavy snow showers', 95: 'Thunderstorms', 96: 'Thunderstorms, hail', 99: 'Thunderstorms, hail' };
   var meteo = null, meteoAt = 0, meteoFailedAt = 0, meteoBusy = false;
   var METEO_FRESH = 30 * 60000, METEO_RETRY = 10 * 60000, METEO_OLD = 2 * 3600000;
+  // For WAKE_MS after a cold start or coming back (start), a failed weather, Nest or Pi-hole
+  // request is tried again on the next 15-second round instead of minutes later: just after
+  // the TV wakes, its network often isn't up yet.
+  var wokeAt = 0, WAKE_MS = 2 * 60000, WAKE_RETRY = 10000;
+  function waking() { return new Date().getTime() - wokeAt < WAKE_MS; }
 
   function deg(n) { return Math.round(n) + '\u00b0'; }
   function esc(s) { return String(s).replace(/[&<>]/g, function (c) { return c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;'; }); }
@@ -1407,18 +1419,19 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     });
   }
 
-  // Open-Meteo's reading, asked for every 30 minutes; after a failure, again in 10. Until
-  // then the last reading stays up, but after 2 hours with none newer Glasshouse's stands in,
-  // so an old one never passes for today's. One request at a time: a slow one can take 10 s,
-  // or 20 with plainHttp, so with nothing to show yet Glasshouse's reading fills in meanwhile.
+  // Open-Meteo's reading, asked for every 30 minutes; after a failure, again in 10 (or on the
+  // next round while waking). Until then the last reading stays up, but after 2 hours with
+  // none newer Glasshouse's stands in, so an old one never passes for today's. One request at
+  // a time: a slow one can take 10 s, or 20 with plainHttp, so what there is shows meanwhile
+  // (the last reading, or Glasshouse's when there's none or it's too old).
   function weather() {
     var now = new Date().getTime();
     if (!HAS_PLACE) { fromGlasshouse(); return; }
     if (meteo && now - meteoAt < METEO_FRESH) { fromMeteo(meteo); return; }
     if (meteoBusy) return;
-    if (meteoFailedAt && now - meteoFailedAt < METEO_RETRY) { meteoOrGlasshouse(); return; }
+    if (meteoFailedAt && now - meteoFailedAt < (waking() ? WAKE_RETRY : METEO_RETRY)) { meteoOrGlasshouse(); return; }
     meteoBusy = true;
-    if (!meteo) fromGlasshouse();
+    meteoOrGlasshouse();
     fetchMeteo(function () { meteoBusy = false; meteoOrGlasshouse(); });
   }
   function meteoOrGlasshouse() {
@@ -1428,7 +1441,8 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   // ---- Corner feeds: the Nest and Pi-hole, both passed on by a helper on the Pi ----
   // The helper must send Access-Control-Allow-Origin (this page asks it from another
   // host), and a reply other than 200 when it can't reach the device. Each feed is asked
-  // every 30 seconds, and again 30 seconds after a miss. A miss keeps the last numbers, dimmed once
+  // every 30 seconds, and again 30 seconds after a miss (on the next round while waking).
+  // A miss keeps the last numbers, dimmed once
   // they are 10 minutes old; after 30 minutes the widget says it isn't answering. A helper
   // that has never answered (not set up yet) leaves the widget out.
   var FEED_EVERY = 30000, FEED_RETRY = 30000, FEED_STALE = 600, FEED_GONE = 30 * 60;
@@ -1442,7 +1456,7 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
       if (!url || off || now - f.at < f.wait - 1000) return;
       f.at = now;
       var x = new XMLHttpRequest();
-      function miss() { f.wait = FEED_RETRY; show(); }
+      function miss() { f.wait = waking() ? WAKE_RETRY : FEED_RETRY; show(); }
       x.open('GET', url, true);
       x.timeout = 8000;
       x.onload = function () {
@@ -1454,6 +1468,14 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
       };
       x.onerror = x.ontimeout = miss;
       x.send();
+    };
+    // A reading saved before the page last closed (saveNote), taken if there's none yet and
+    // it would still show: it ages from when it really came, so it dims like any other.
+    // The feed still asks at once.
+    f.keep = function (s) {
+      if (f.data || !s || !s.data || typeof s.data !== 'object' || !(s.got > 0) || s.got > new Date().getTime() || !good(s.data)) return;
+      f.data = s.data; f.got = s.got;
+      if (f.age() > FEED_GONE) { f.data = null; f.got = 0; }
     };
     // 'none' (never answered), 'gone' (no answer for 30 minutes), 'stale' or 'live'.
     f.state = function () { if (!f.data) return 'none'; var a = f.age(); return a > FEED_GONE ? 'gone' : a > FEED_STALE ? 'stale' : 'live'; };
@@ -2227,7 +2249,8 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   var snd = { ctx: null, sfxBus: null, music: null, pads: null, noise: null, style: null,
     playing: false, fading: false, idleStopped: false, next: 0, bar: 0, loop: null,
     startTimer: null, stopTimer: null, lastMove: 0, touched: new Date().getTime(), chain: [], held: false,
-    take: 0, loopBuf: null, loopUrl: '', loopSrc: null, loopAt: 0, again: false, ending: false, waking: false, restart: null };
+    take: 0, loopBuf: null, loopUrl: '', loopSrc: null, loopAt: 0, again: false, ending: false, waking: false, restart: null,
+    resume: null };
 
   function audio() {
     if (snd.ctx || !AC) return snd.ctx;
@@ -2427,31 +2450,51 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     x.onerror = function () { done(null); };
     x.send();
   }
-  function playFile(buf, t, loop) {
+  // Plays buf at time t, from from seconds into it (0 if left out).
+  function playFile(buf, t, loop, from) {
     var b = snd.ctx.createBufferSource();
-    b.buffer = buf; b.loop = !!loop; b.connect(snd.music); b.start(t);
+    b.buffer = buf; b.loop = !!loop; b.connect(snd.music); b.start(t, from || 0);
     snd.chain.push(b);
     return b;
   }
+  // Where the recorded music is in its loop, kept when it stops for going away (awayChanged)
+  // and saved with the note, so within RESUME_MS it carries on from there. Nothing while it's
+  // still in its intro, stopping or ending: then it starts over as usual.
+  function musicPlace() {
+    var s = snd.style;
+    if (!snd.playing || snd.stopTimer || snd.ending || !snd.loopSrc || !s || !s.files) return null;
+    var into = snd.ctx.currentTime - snd.loopAt;
+    if (into < 0) return null;
+    return { files: s.files, pos: into % snd.loopSrc.buffer.duration, at: new Date().getTime() };
+  }
   // The intro, then the loop from where the intro hands over. With no intro file, the loop
-  // starts at once.
+  // starts at once. Coming back within RESUME_MS of leaving, the loop carries on from where
+  // it was instead, and the intro isn't even loaded.
   function playRecorded(s) {
-    var take = snd.take, loopUrl = s.files + 'loop.wav';
+    var take = snd.take, loopUrl = s.files + 'loop.wav', r = snd.resume;
+    snd.resume = null;
     loadMusic(loopUrl, function (loop) {
       if (take !== snd.take) return;
       if (!loop) { musicStop(.5); return; }
       snd.loopBuf = loop; snd.loopUrl = loopUrl;
+      if (r && r.files === s.files && typeof r.pos === 'number' && r.pos >= 0 && r.pos < loop.duration &&
+          new Date().getTime() - r.at < RESUME_MS) { play(loop, null, r.pos); return; }
       loadMusic(s.files + 'intro.wav', function (intro) {
         if (take !== snd.take) return;
-        var t = snd.ctx.currentTime + .1;
-        // The files can take a few seconds to load on the TV, so it comes up from here
-        // (unless it's already stopping, when the fade to silence goes on).
-        if (!snd.stopTimer) musicTo(musicLevel(), 2, 'rise');
-        if (intro) playFile(intro, t);
-        snd.loopAt = t + (intro ? s.intro : 0);
-        snd.loopSrc = playFile(loop, snd.loopAt, true);
+        play(loop, intro, 0);
       });
     });
+    function play(loop, intro, from) {
+      var t = snd.ctx.currentTime + .1;
+      // The files can take a few seconds to load on the TV, so it comes up from here
+      // (unless it's already stopping, when the fade to silence goes on).
+      if (!snd.stopTimer) musicTo(musicLevel(), 2, 'rise');
+      if (intro) playFile(intro, t);
+      // loopAt is when a round of the loop began (or begins), even one that began before
+      // now: playEnding counts whole rounds from it.
+      snd.loopAt = intro ? t + s.intro : t - from;
+      snd.loopSrc = playFile(loop, intro ? snd.loopAt : t, true, from);
+    }
   }
   // No touch for 50 minutes: the loop stops at the end of its round and the ending plays
   // after it, so the music finishes on its own. Without the ending it fades out instead.
@@ -2534,7 +2577,8 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     if (!prefs.music || away() || !audio()) return;
     if (snd.playing) {
       if (snd.stopTimer) {
-        clearTimeout(snd.stopTimer); snd.stopTimer = null; musicTo(musicLevel(), 3);
+        // Back before it finished fading: it just carries on, so the kept place is let go.
+        clearTimeout(snd.stopTimer); snd.stopTimer = null; snd.resume = null; musicTo(musicLevel(), 3);
         if (snd.ending) snd.again = true; else snd.fading = false;
       }
       return;
@@ -2774,7 +2818,7 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     clock(); clearTimeout(clockTimer);
     clockTimer = setTimeout(tickClock, 60000 - new Date().getTime() % 60000 + 20);
   }
-  function start() { tickClock(); weather(); indoor(); pihole(); clearInterval(timer);
+  function start() { wokeAt = new Date().getTime(); tickClock(); weather(); indoor(); pihole(); clearInterval(timer);
     timer = setInterval(function () { weather(); indoor(); pihole(); showIndoor(); showPihole(); }, 15000); }
   function halt() { clearInterval(timer); clearTimeout(clockTimer); timer = clockTimer = null; }
 
@@ -2788,8 +2832,64 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     bgMotion();
     if (now === wasAway) return;
     wasAway = now;
-    if (now) { halt(); musicStop(document.hidden ? .5 : 1.5); leaveSettings(); flushPrefs(); clearTimeout(idleTimer); }
-    else { start(); load(); wake(); musicStart(prefs.musicWait); }
+    if (now) { leftAt = new Date().getTime(); keepPlace(); halt(); musicStop(document.hidden ? .5 : 1.5); leaveSettings(); flushPrefs(); saveNote(); clearTimeout(idleTimer); }
+    else { leftAt = 0; shown = true; start(); load(); wake(); musicStart(prefs.musicWait); }
+  }
+
+  // ---- Picking up where it left off ----
+  // A standalone TV closes this page two minutes after an app covers it, so coming back
+  // would start from scratch: empty corners until the first answers, a new picture, and the
+  // music's intro again. So on the way out it saves a small note in Glasshouse's storage
+  // (well under 1 KB): the last weather, Nest and Pi-hole readings with when they came, the
+  // picture, and where the music was. A cold start shows those readings at once, as old as
+  // they really are (dimmed, or left out, by the same rules as live ones), while fresh ones
+  // are asked for. Within RESUME_MS of leaving it also keeps the picture, and the music
+  // carries on from where it was.
+  // shown: the page has been in front since it started. Until then there's nothing newer
+  // to save, and saving would spoil the note it started from (a page opened behind an app
+  // has no picture yet).
+  var RESUME_MS = 10 * 60000, note = null, noteBg = null, leftAt = 0, lastNote = '', shown = false;
+  function saveNote() {
+    if (!G || !G.storage || !shown) return;
+    // Until its first picture has loaded, the one it started with.
+    var n = { at: leftAt || new Date().getTime(), bg: bgLast || noteBg, music: snd.resume }, c, d;
+    if (meteo) {
+      c = meteo.current; d = meteo.daily || {};
+      // The place and unit it was asked for: a reading is used again only for the same ones.
+      n.meteoAt = meteoAt; n.meteoFor = meteoFor();
+      n.meteo = { current: { temperature_2m: c.temperature_2m, weather_code: c.weather_code, is_day: c.is_day },
+        daily: { temperature_2m_max: first(d.temperature_2m_max), temperature_2m_min: first(d.temperature_2m_min),
+          precipitation_probability_max: first(d.precipitation_probability_max) } };
+    }
+    if (nest.data) n.nest = { data: nest.data, got: nest.got };
+    if (pi.data) n.pi = { data: pi.data, got: pi.got };
+    // Leaving and then closing save the same note: it's sent once.
+    var s = JSON.stringify(n);
+    if (s === lastNote) return;
+    lastNote = s;
+    store('resume', n);
+    function first(a) { return a && a.length ? [a[0]] : undefined; }
+  }
+  function meteoFor() { return PLACE.lat + ',' + PLACE.lon + ',' + (PLACE.fahrenheit ? 'F' : 'C'); }
+  // Where the music is, as it stops for going away. Stopped in its intro there's no place,
+  // so it starts over next time; not playing yet, a place still unused is kept.
+  function keepPlace() { if (snd.playing && !snd.stopTimer) snd.resume = musicPlace(); }
+  // Closing without going away first (a reload, say) tries to save the note too, but the
+  // page may be gone before the request is sent: going away is when it's saved for sure.
+  window.addEventListener('pagehide', function () { if (!wasAway) keepPlace(); saveNote(); });
+  // At start: takes what the note still has good for. A note from the future (the clock
+  // was wrong then, or is now) is trusted for none of it.
+  function useNote(n) {
+    var now = new Date().getTime();
+    if (!n || typeof n !== 'object' || !(n.at > 0) || n.at > now) return;
+    if (!meteo && n.meteo && n.meteo.current && typeof n.meteo.current.temperature_2m === 'number' &&
+        n.meteoFor === meteoFor() && n.meteoAt > 0 && n.meteoAt <= now && now - n.meteoAt < METEO_OLD) { meteo = n.meteo; meteoAt = n.meteoAt; }
+    nest.keep(n.nest);
+    pi.keep(n.pi);
+    if (typeof n.bg === 'string') noteBg = n.bg;
+    if (now - n.at >= RESUME_MS) return;
+    note = n;
+    if (n.music && typeof n.music === 'object') snd.resume = n.music;
   }
   // Shown again while Glasshouse still says covered (its heartbeat can take 5 s to catch
   // up): the clock and corner are brought up to date from what's known, so a quick look
@@ -2812,6 +2912,8 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     bgMotion();
     background();
     start();
+    showIndoor(); showPihole();
+    shown = !away();
     idleLater();
     musicStart(prefs.musicWait);
     awayChanged();
@@ -2853,7 +2955,11 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
       var was = JSON.stringify(prefs), now = was.replace(/"input:hdmi(\d+)"/g, '"input:$1"');
       if (now !== was) { var moved = JSON.parse(now); for (key in moved) if (moved.hasOwnProperty(key)) prefs[key] = moved[key]; }
     }
-    begin();
+    // The note from when the page last closed. A bad one is passed over, never stops the start.
+    G.storage.get('resume', function (err2, n) {
+      if (!err2) try { useNote(n); } catch (e) {}
+      begin();
+    });
   });
   else begin();
   if (G) {
