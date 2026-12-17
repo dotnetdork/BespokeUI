@@ -31,6 +31,11 @@ py dev/serve.py                            # then open http://localhost:8765/
 launcher's saved settings and Glasshouse's weather. It saves them in `dev/snapshot/`, which
 git ignores. Without a snapshot, the preview uses a short demo list.
 
+The preview serves your own `launcher/config.js`, so it answers only its own pages: open it
+at `http://localhost:8765/` (or `127.0.0.1`) in a current browser. Requests from any other
+site's page, from another port, or from a browser too old to say where a request came from
+are refused with a 403.
+
 The preview shows the launcher at TV size with Glasshouse's own `home-kit.js`. Opening a
 tile only logs it. Settings save to `dev/snapshot/store.json`. The controls under the preview
 press Home, cover the launcher the way an app does, change the app list, switch the
@@ -109,7 +114,7 @@ a real TV.
 |---|---|---|
 | Code and release | Code the oldest TVs can't run, Python that doesn't parse, a release zip holding a private file or too big for Glasshouse, shell script mistakes | `py scripts/check-es5.py launcher/index.html` and `py scripts/check-release.py` |
 | Pi helper | The helper's rules on Python 3.9, 3.11 and 3.13 (the versions Raspberry Pi OS ships): who may read it, how it shares and retries readings, slow or idle connections | `py tests/helper/test_helper.py` |
-| Launcher tests | The launcher in headless Chromium against `dev/serve.py`, with config.js, saved settings and every other site faked: it starts, draws its tiles, and the weather rules hold | in `tests/launcher`: `npm ci`, `npx playwright install chromium`, then `npm test` |
+| Launcher tests | The launcher in headless Chromium against `dev/serve.py`, with config.js, saved settings and every other site faked: it starts, draws its tiles, and the weather rules hold; the preview server refuses requests from other sites | in `tests/launcher`: `npm ci`, `npx playwright install chromium`, then `npm test` |
 
 `check-release.py` builds the zip in a folder of its own, so a release zip already in
 `dist/` is left alone. Shell scripts are checked with
