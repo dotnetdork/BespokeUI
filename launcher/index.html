@@ -529,7 +529,6 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   // A change still waiting to be saved is saved at once: when Settings closes, or when the
   // launcher is covered or the TV goes to sleep, so switching off then can't lose it.
   function flushPrefs() { if (prefsTimer) { clearTimeout(prefsTimer); prefsTimer = null; store('prefs', prefs); } }
-  document.addEventListener('visibilitychange', function () { if (document.hidden) flushPrefs(); });
   window.addEventListener('pagehide', flushPrefs);
   function has(list, v) { for (var i = 0; i < list.length; i++) if (list[i] === v) return true; return false; }
   function drop(list, v) { for (var i = list.length - 1; i >= 0; i--) if (list[i] === v) list.splice(i, 1); }
@@ -590,6 +589,9 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   // ---- Background ----
   var bgEl = document.getElementById('bg'), bgLayers = bgEl.getElementsByTagName('div'), bgFlash = bgEl.getElementsByTagName('b')[0];
   var bgFront = 0, bgCount = 0, bgOutTimer = null, bgTimer = null, bgDue = false, isCovered = false, bgLast = null, bgReq = 0;
+  // An app is in front: it covers the page (Glasshouse's onCovered, where the launcher keeps
+  // running behind apps) or hides it (document.hidden, on webOS 7 and later). See awayChanged.
+  function away() { return isCovered || document.hidden; }
   function css(el, prop, v) { el.style['webkit' + prop.charAt(0).toUpperCase() + prop.slice(1)] = v; el.style[prop] = v; }
   function theme() {
     var i;
@@ -599,7 +601,7 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   }
   // Drift and its speed are classes on #bg; it moves only while idle with nothing covering the launcher.
   function bgMotion() {
-    var c = prefs.motion === 'drift' ? 'drift ' + prefs.drift + (idle && !isCovered ? ' run' : '') : '';
+    var c = prefs.motion === 'drift' ? 'drift ' + prefs.drift + (idle && !away() ? ' run' : '') : '';
     if (bgEl.className !== c) bgEl.className = c;
   }
   // Who a picture shows: its name up to the first dash ('hulk-neon' is hulk).
@@ -732,7 +734,7 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   function bgSchedule() {
     clearTimeout(bgTimer); bgDue = false;
     if (!BG_EVERY[prefs.bg]) return;
-    bgTimer = setTimeout(function () { if (idle && !isCovered) background(); else bgDue = true; }, BG_EVERY[prefs.bg] * 60000);
+    bgTimer = setTimeout(function () { if (idle && !away()) background(); else bgDue = true; }, BG_EVERY[prefs.bg] * 60000);
   }
   function bgIdle() { bgMotion(); if (bgDue) background(); }
 
@@ -1187,17 +1189,27 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     return JSON.stringify(c) + '|' + prefsRev + '|' + (prefs.sort === 'used' ? today() : '');
   }
 
-  var lastCat = '';
+  // One request at a time: a call while one is out asks again once it's back. A failure
+  // tries again in 2 seconds, with one retry timer however many calls failed. Glasshouse
+  // gives up on a request after 10 s; one still out after 15 no longer holds the others back.
+  var lastCat = '', loadBusy = 0, loadAgain = false, loadRetry = null;
   function load() {
     if (!G) { draw(null); return; }
-    G.catalogue(function (err, cat) {
-      if (err) { if (!rows.length) draw(null); return setTimeout(load, 2000); }
-      catObj = cat;
-      var sig = shape(cat);
-      if (sig === lastCat && rows.length) return;
-      lastCat = sig;
-      draw(cat);
-    });
+    clearTimeout(loadRetry); loadRetry = null;
+    var now = new Date().getTime();
+    if (loadBusy && now - loadBusy < 15000) { loadAgain = true; return; }
+    loadBusy = now;
+    try { G.catalogue(loaded); } catch (e) { loaded(e); }
+  }
+  function loaded(err, cat) {
+    loadBusy = 0;
+    if (loadAgain) { loadAgain = false; load(); return; }
+    if (err) { if (!rows.length) draw(null); loadRetry = setTimeout(load, 2000); return; }
+    catObj = cat;
+    var sig = shape(cat);
+    if (sig === lastCat && rows.length) return;
+    lastCat = sig;
+    draw(cat);
   }
 
   var lastClock = '';
@@ -2316,7 +2328,7 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
 
   // ---- The clicks ----
   function sfx(kind) {
-    if (!prefs.sfx || isCovered || !audio()) return;
+    if (!prefs.sfx || away() || !audio()) return;
     // A desktop browser holds sound until the first press (the TV's doesn't). Clicks made
     // while it's held would wait and then all play at once, so this press wakes the sound
     // and plays its own click once it can, and any other press until then is silent.
@@ -2519,7 +2531,7 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   // while it already plays or is off.
   function musicStart(delay, rise) {
     clearTimeout(snd.startTimer);
-    if (!prefs.music || isCovered || document.hidden || !audio()) return;
+    if (!prefs.music || away() || !audio()) return;
     if (snd.playing) {
       if (snd.stopTimer) {
         clearTimeout(snd.stopTimer); snd.stopTimer = null; musicTo(musicLevel(), 3);
@@ -2528,7 +2540,7 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
       return;
     }
     snd.startTimer = setTimeout(function () {
-      if (snd.playing || !prefs.music || isCovered || document.hidden) return;
+      if (snd.playing || !prefs.music || away()) return;
       if (snd.ctx.state === 'suspended') { snd.held = true; return; }
       snd.playing = true; snd.fading = false; snd.idleStopped = false;
       snd.music.gain.cancelScheduledValues(snd.ctx.currentTime);
@@ -2574,7 +2586,6 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     // Stopped for idling, or still in its last second of stopping: it comes back.
     else if (snd.idleStopped) { snd.idleStopped = false; musicStart(snd.playing ? 0 : prefs.musicWait); }
   }
-  document.addEventListener('visibilitychange', function () { if (document.hidden) musicStop(.5); else musicStart(prefs.musicWait); });
 
   // ---- Idle ----
   var idleTimer = null, idle = false;
@@ -2755,10 +2766,39 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     if (dx * dx + dy * dy > vh(TILE / 3) * vh(TILE / 3)) { strayed = true; mark(); }
   });
 
-  // Every 15 s the corner is redrawn too, so its age and dimming keep up between answers.
-  var timer = null;
-  function start() { clock(); weather(); indoor(); pihole(); clearInterval(timer);
-    timer = setInterval(function () { clock(); weather(); indoor(); pihole(); showIndoor(); showPihole(); }, 15000); }
+  // The clock turns over at the start of each minute. The weather and corner widgets are
+  // asked every 15 s, and the corner redrawn too, so its age and dimming keep up between
+  // answers. Both stop while away (halt) and start again, at once, when back (start).
+  var timer = null, clockTimer = null;
+  function tickClock() {
+    clock(); clearTimeout(clockTimer);
+    clockTimer = setTimeout(tickClock, 60000 - new Date().getTime() % 60000 + 20);
+  }
+  function start() { tickClock(); weather(); indoor(); pihole(); clearInterval(timer);
+    timer = setInterval(function () { weather(); indoor(); pihole(); showIndoor(); showPihole(); }, 15000); }
+  function halt() { clearInterval(timer); clearTimeout(clockTimer); timer = clockTimer = null; }
+
+  // ---- Away and back ----
+  // Covered or hidden, the page stops its timers, drift, idle timer and music, and saves the
+  // settings. Back in front, all of it starts again together. Called on both signals; it
+  // acts only when away() changes.
+  var wasAway = false;
+  function awayChanged() {
+    var now = away();
+    bgMotion();
+    if (now === wasAway) return;
+    wasAway = now;
+    if (now) { halt(); musicStop(document.hidden ? .5 : 1.5); leaveSettings(); flushPrefs(); clearTimeout(idleTimer); }
+    else { start(); load(); wake(); musicStart(prefs.musicWait); }
+  }
+  // Shown again while Glasshouse still says covered (its heartbeat can take 5 s to catch
+  // up): the clock and corner are brought up to date from what's known, so a quick look
+  // during a movie shows the right time, and the clock keeps turning over meanwhile.
+  function peek() { tickClock(); showIndoor(); showPihole(); }
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) clearTimeout(clockTimer); else peek();
+    awayChanged();
+  });
 
   window.addEventListener('resize', function () { for (var i = 0; i < rows.length; i++) placeRow(rows[i], true); placeColumn(true); });
 
@@ -2774,6 +2814,7 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     start();
     idleLater();
     musicStart(prefs.musicWait);
+    awayChanged();
     if (G && G.storage) G.storage.get('lastTile', function (err, k) { if (!err && typeof k === 'string') wanted = k.replace(/^input:hdmi(\d+)$/, 'input:$1'); load(); });
     else load();
   }
@@ -2816,14 +2857,18 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   });
   else begin();
   if (G) {
-    G.onHome(function () { wake(); musicStart(prefs.musicWait); leaveSettings(); load(); if (rows.length) { placeRow(rows[r]); placeColumn(); } });
-    G.onChanged(load);
-    G.onCovered(function (covered) {
-      clearInterval(timer);
-      isCovered = covered; bgMotion();
-      if (covered) { musicStop(1.5); leaveSettings(); flushPrefs(); clearTimeout(idleTimer); }
-      else { start(); load(); wake(); musicStart(prefs.musicWait); }
+    // Some TVs send Home twice in a row: every press is answered, but the catalogue is
+    // asked again only once a second.
+    var lastHome = 0;
+    G.onHome(function () {
+      var now = new Date().getTime();
+      peek(); wake(); musicStart(prefs.musicWait); leaveSettings();
+      if (now - lastHome >= 1000) load();
+      lastHome = now;
+      if (rows.length) { placeRow(rows[r]); placeColumn(); }
     });
+    G.onChanged(load);
+    G.onCovered(function (covered) { isCovered = covered; awayChanged(); });
   }
 })();
 </script>
