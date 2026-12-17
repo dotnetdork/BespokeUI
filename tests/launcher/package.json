@@ -1,0 +1,11 @@
+{
+  "name": "bespokeui-launcher-tests",
+  "private": true,
+  "description": "Headless-browser tests for the launcher, run against dev/serve.py.",
+  "scripts": {
+    "test": "node run.js"
+  },
+  "devDependencies": {
+    "playwright": "1.64.1"
+  }
+}

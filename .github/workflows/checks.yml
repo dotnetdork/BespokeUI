@@ -1,0 +1,80 @@
+# The checks every pull request runs before it can be merged into main. They need only
+# the repository: nothing here reaches a TV or a Pi. docs/DEVELOPING.md says how to run
+# each one on your own computer.
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  code:
+    name: Code and release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      # One modern bit of JavaScript or CSS and the launcher stops on a webOS 3 TV.
+      - name: Launcher runs on the oldest TVs' browser
+        run: python3 scripts/check-es5.py launcher/index.html
+
+      - name: Python files parse
+        run: git ls-files -z '*.py' | xargs -0 python3 -m py_compile
+
+      # The release zip is public: no one's own settings or private pictures in it.
+      - name: Release zip holds only what it should
+        run: python3 scripts/check-release.py
+
+      # deploy.sh runs on your computer; the other two on the TV and the Pi, under plain sh.
+      # shellcheck comes with ubuntu-latest.
+      - name: Shell scripts
+        run: shellcheck -s sh scripts/deploy.sh tv/60-ssh-watch helper/90-nest-neighbor
+
+  helper:
+    # The Python each Raspberry Pi OS ships, in the official Python image on the same Debian
+    # it's built on. (setup-python has no 3.9 for today's ubuntu-latest.)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { python: '3.9', image: 'python:3.9-slim-bullseye' }
+          - { python: '3.11', image: 'python:3.11-slim-bookworm' }
+          - { python: '3.13', image: 'python:3.13-slim-trixie' }
+    name: Pi helper (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - name: Helper parses
+        run: python -m py_compile helper/bespokeui-helper.py
+      - name: Helper tests
+        run: |
+          shopt -s nullglob
+          for t in tests/helper/test_*.py; do echo "== $t"; python -I "$t"; done
+
+  launcher:
+    name: Launcher tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: tests/launcher
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci
+      # Headless Chromium only, the browser the tests drive.
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: npm test
