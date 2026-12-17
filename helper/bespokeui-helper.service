@@ -9,6 +9,8 @@ Wants=network-online.target
 ExecStart=/usr/bin/python3 -I /opt/bespokeui-helper/bespokeui-helper.py
 # The Pi-hole app password, handed over without the helper being able to read /etc.
 LoadCredential=pihole-password:/etc/bespokeui-helper/pihole-password
+# Names the TV may use for this Pi in config.js, if not its address (comma-separated).
+#Environment=BESPOKEUI_HOSTNAMES=pi.hole
 DynamicUser=yes
 Restart=on-failure
 RestartSec=15

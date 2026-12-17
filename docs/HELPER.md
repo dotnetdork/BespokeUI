@@ -38,6 +38,27 @@ indoor: 'http://192.168.1.10:8099/indoor',
 pihole: 'http://192.168.1.10:8099/pihole',
 ```
 
+Use the Pi's address there, as above. The helper refuses a request that names it some other
+way, so a web page can't reach it by pointing a name of its own at the Pi. Its answers are
+also readable only by the launcher page on the TV, not by other web pages, though `curl` on
+your network still works. To use a name such as `pi.hole` instead of the address, list it in
+the service file: in `/etc/systemd/system/bespokeui-helper.service`, take the `#` off this
+line and put your name (or several, comma-separated) after the `=`:
+
+```ini
+Environment=BESPOKEUI_HOSTNAMES=pi.hole
+```
+
+Then reload systemd and restart the helper:
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl restart bespokeui-helper
+```
+
+If the widgets stay empty, `journalctl -u bespokeui-helper` says when the helper refused a
+page, and at which address.
+
 ## Pi-hole
 
 In Pi-hole's web page, go to Settings, then Web interface / API, turn on Expert, and use
