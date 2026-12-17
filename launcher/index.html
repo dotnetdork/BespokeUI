@@ -2250,7 +2250,7 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     playing: false, fading: false, idleStopped: false, next: 0, bar: 0, loop: null,
     startTimer: null, stopTimer: null, lastMove: 0, touched: new Date().getTime(), chain: [], held: false,
     take: 0, loopBuf: null, loopUrl: '', loopSrc: null, loopAt: 0, again: false, ending: false, waking: false, restart: null,
-    resume: null };
+    resume: null, bytes: {}, bytesFor: '', loading: {} };
 
   function audio() {
     if (snd.ctx || !AC) return snd.ctx;
@@ -2438,18 +2438,45 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
 
   // ---- Recorded music ----
   // Fetches and decodes one of a sound's files; done gets the audio, or null. The loop is
-  // kept once decoded, since it plays every time; the intro and ending are let go after.
+  // kept once decoded, since it plays every time. The intro and ending are kept only as the
+  // file's bytes (2.6 MB for superheroes' two, a quarter of their decoded size) and decoded
+  // again each time they play: fetching the same file again keeps about its size in memory
+  // every time, never given back until the page reloads, while decoding a copy of kept
+  // bytes doesn't (measured in Chromium, #32). Only the current sound's files are kept, and
+  // a file asked for again while still on its way waits for the same fetch.
   function loadMusic(url, done) {
     if (url === snd.loopUrl && snd.loopBuf) { done(snd.loopBuf); return; }
+    var dir = url.slice(0, url.lastIndexOf('/') + 1), keep = url !== dir + 'loop.wav';
+    if (dir !== snd.bytesFor) { snd.bytes = {}; snd.bytesFor = dir; }
+    // Decoding takes over the bytes it's given, so kept bytes are decoded from a copy.
+    if (snd.bytes[url]) { decodeMusic(snd.bytes[url].slice(0), done); return; }
+    if (snd.loading[url]) { snd.loading[url].push(done); return; }
+    var waiting = snd.loading[url] = [done];
     var x = new XMLHttpRequest();
     x.open('GET', url, true); x.responseType = 'arraybuffer';
     x.onload = function () {
-      if (x.status && x.status !== 200) { done(null); return; }
-      try { snd.ctx.decodeAudioData(x.response, done, function () { done(null); }); } catch (e) { done(null); }
+      var b = x.response;
+      if ((x.status && x.status !== 200) || !b) { finish(null); return; }
+      decodeMusic(keep ? b.slice(0) : b, function (buf) {
+        if (buf && keep && dir === snd.bytesFor) snd.bytes[url] = b;
+        finish(buf);
+      });
     };
-    x.onerror = function () { done(null); };
+    x.onerror = function () { finish(null); };
     x.send();
+    // One decoded copy serves everyone who asked: a file can play from several places at once.
+    function finish(buf) {
+      delete snd.loading[url];
+      for (var i = 0; i < waiting.length; i++) waiting[i](buf);
+    }
   }
+  function decodeMusic(b, done) {
+    try { snd.ctx.decodeAudioData(b, done, function () { done(null); }); } catch (e) { done(null); }
+  }
+  // Lets go of the kept music, when it's off or the theme's music isn't recorded. Turning it
+  // on again fetches its files again, each keeping its size in memory as above: rare enough
+  // to be worth not holding them while the music is off.
+  function dropMusic() { snd.loopBuf = null; snd.loopUrl = ''; snd.bytes = {}; snd.bytesFor = ''; }
   // Plays buf at time t, from from seconds into it (0 if left out).
   function playFile(buf, t, loop, from) {
     var b = snd.ctx.createBufferSource();
@@ -2525,7 +2552,7 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     snd.style = s;
     dropChain();
     snd.again = false; snd.ending = false;
-    if (!s.files) { snd.loopBuf = null; snd.loopUrl = ''; }
+    if (!s.files) dropMusic();
     if (s.files) {
       playRecorded(s);
       clearInterval(snd.loop);
@@ -2603,13 +2630,14 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
       snd.stopTimer = null; snd.playing = false; snd.fading = false;
       clearInterval(snd.loop); snd.loop = null;
       dropChain();
-      if (!prefs.music) { snd.loopBuf = null; snd.loopUrl = ''; }
+      if (!prefs.music) dropMusic();
     }, secs * 1000 + 200);
   }
   // A setting changed: the music follows at once (its loudness, on or off, or a new theme).
   function soundChanged(newTheme) {
     if (!snd.ctx) { if (prefs.music) musicStart(prefs.musicWait); return; }
-    if (!prefs.music) { musicStop(1.5); return; }
+    // Not playing, it has nothing to fade, so the kept music is let go here.
+    if (!prefs.music) { musicStop(1.5); if (!snd.playing) dropMusic(); return; }
     if (newTheme && snd.playing) {
       musicStop(1.2);
       clearTimeout(snd.restart);
