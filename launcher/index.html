@@ -8,7 +8,8 @@
   Example launcher (MIT). Big clock and weather at the top left; below it,
   rows that scroll on their own (Inputs, Apps, System) over a
   background from a theme pack (themes/) under a dark veil.
-  Left/Right and the Magic Remote's wheel move along a row, Up/Down between
+  Left/Right and the Magic Remote's wheel move along a row (the wheel moves
+  between rows instead when Glasshouse's wheel direction is vertical), Up/Down between
   rows, OK opens, Back returns to the first input. Down from the last row
   reaches the gear (Settings: arrange, show and hide, sort; background theme,
   how often it changes, its motion; reset).
@@ -2910,24 +2911,45 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   });
   window.addEventListener('blur', function () { okDown = false; });
 
-  // The Magic Remote's wheel: one tile per notch along the chosen row (one item in
-  // Settings; the held tile while arranging). Notches closer together than 45 ms
-  // are one notch, so a quick spin never skips.
+  // The Magic Remote's wheel: a notch is one step, dir 1 for down or right and -1 for up
+  // or left. The owner's wheel direction in Glasshouse picks what it moves, as the arrow
+  // keys would: 'horizontal' (the default) along the chosen row, 'vertical' between rows,
+  // down from the last row to the gear and up from the gear back again. The Settings list
+  // moves an item a notch either way, and a held tile moves, with its click, as the
+  // matching arrows move it. Notches closer together than 45 ms are one notch, so a
+  // quick spin never skips.
   var lastWheel = 0;
-  document.addEventListener('mousewheel', function (e) {
+  function wheelNotch(dir, vertical) {
     var now = new Date().getTime();
-    e.preventDefault();
     if (wake()) return;
     if (now - lastWheel < 45) return;
     lastWheel = now;
-    var d = e.wheelDelta || -e.deltaY || 0, dir = d < 0 ? 1 : d > 0 ? -1 : 0;
     if (!dir) return;
     bringing = null;
     if (zone === 'panel') { if (pStray) { pStray = false; panelMark(); return; } panelStep(dir); return; }
     if (strayed) { strayed = false; mark(); }
-    if (zone === 'gear' || !rows[r]) return;
+    if (!rows[r]) return;
+    if (zone === 'gear') { if (vertical && dir < 0) { zone = 'rows'; sfx('move'); mark(); } return; }
     stepped();
-    if (zone === 'arrange' && held) moveHeld(dir); else choose(r, rows[r].c + dir);
+    if (zone === 'arrange' && held) {
+      var spot = r + ':' + rows[r].c;
+      if (vertical) shiftHeld(dir); else moveHeld(dir);
+      if (r + ':' + rows[r].c !== spot) sfx('move');
+    }
+    else if (vertical && dir > 0 && r === rows.length - 1) { if (zone === 'rows') { zone = 'gear'; sfx('move'); mark(); } }
+    else if (vertical) { var to = Math.max(0, r + dir); if (to !== r) choose(to, below(to)); }
+    else choose(r, rows[r].c + dir);
+  }
+  // Glasshouse's kit API 4 (Glasshouse 0.178 and later) sends each notch with the owner's
+  // direction, also while the TV hides the pointer (some TVs, such as the B8, hold the
+  // browser's wheel events back until the pointer shows). Older kits don't, so the
+  // browser's own wheel events are used, along the row. Only one of the two is listened
+  // to, so a notch never counts twice.
+  if (G && G.version >= 4 && typeof G.onWheel === 'function') G.onWheel(function (step, direction) { wheelNotch(step > 0 ? 1 : step < 0 ? -1 : 0, direction === 'vertical'); });
+  else document.addEventListener('mousewheel', function (e) {
+    e.preventDefault();
+    var d = e.wheelDelta || -e.deltaY || 0;
+    wheelNotch(d < 0 ? 1 : d > 0 ? -1 : 0, false);
   });
 
   // The pointer chooses the tile under it, but only when it really moves:
