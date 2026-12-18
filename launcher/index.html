@@ -475,6 +475,82 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   var GLIDE_MS = 300;
 
   var G = window.Glasshouse;
+
+  // ---- Event log (#33) ----
+  // What happened lately, to find out why something went wrong: errors (a request that
+  // failed, music that didn't load, a save that didn't take, a script error) and key events
+  // (covered, hidden, Home, the music starting and stopping, a cold start). The last
+  // LOG_KEEP entries are kept in memory as short text with their time, a few KB in all. The
+  // same entry again just counts up, so a night offline adds a line per kind of failure,
+  // not hundreds: an event when it comes twice in a row, and an error whenever it's one of
+  // the last ERRORS_KEEP, which then moves to the end (failures that take turns, such as
+  // the catalogue and the weather, would otherwise each add a line every time). Each
+  // is also written to the console as plain text (old browsers keep logged objects in
+  // memory), where the TV's web app debugger shows it; a repeat only at its 10th, 100th and
+  // so on. The last ERRORS_KEEP errors are saved in Glasshouse's storage as the launcher
+  // goes away or closes, so they outlast Glasshouse closing it two minutes after an app
+  // covers it, and show at the next start as earlier ones. Until those have been read,
+  // nothing is saved, so they can't be overwritten (earlierRead). bespokeLog() in the
+  // console gives the whole log as text.
+  var LOG_KEEP = 100, ERRORS_KEEP = 8, logList = [], errorList = [], errorsSaved = '', earlierRead = false;
+  function log(kind, text) {
+    text = String(text).slice(0, 200);
+    var now = new Date().getTime(), e = logList[logList.length - 1], i;
+    if (e && e.kind === kind && e.text === text) { e.n++; e.last = now; }
+    else {
+      e = null;
+      if (kind === 'error') for (i = 0; i < errorList.length; i++) if (errorList[i].kind === 'error' && errorList[i].text === text) e = errorList[i];
+      if (e) { e.n++; e.last = now; drop(logList, e); drop(errorList, e); }
+      else e = { at: now, last: now, kind: kind, text: text, n: 1 };
+      logList.push(e);
+      if (logList.length > LOG_KEEP) logList.shift();
+      if (kind === 'error') { errorList.push(e); if (errorList.length > ERRORS_KEEP) errorList.shift(); }
+    }
+    if (window.console && (e.n === 1 || /^10*$/.test(String(e.n)))) {
+      try { if (kind === 'error' && console.error) console.error(logLine(e)); else console.log(logLine(e)); } catch (x) {}
+    }
+  }
+  function errText(err) { return err && err.message ? err.message : String(err); }
+  function logTime(t) {
+    var d = new Date(t);
+    function two(n) { return (n < 10 ? '0' : '') + n; }
+    return two(d.getMonth() + 1) + '-' + two(d.getDate()) + ' ' + two(d.getHours()) + ':' + two(d.getMinutes()) + ':' + two(d.getSeconds());
+  }
+  // An entry seen more than once goes by its last time, with how many times since the
+  // first. An earlier error, saved at a past close, is its own line as it was saved.
+  function logLine(e) {
+    if (e.kind === 'earlier') return e.text;
+    return logTime(e.last) + (e.kind === 'error' ? ' ERROR ' : ' ') + e.text + (e.n > 1 ? ' (' + e.n + ' times since ' + logTime(e.at) + ')' : '');
+  }
+  window.bespokeLog = function () {
+    var out = [];
+    for (var i = 0; i < logList.length; i++) out.push((logList[i].kind === 'earlier' ? 'earlier: ' : '') + logLine(logList[i]));
+    return out.join('\n');
+  };
+  function saveErrors() {
+    if (!G || !G.storage || !earlierRead || !errorList.length) return;
+    var lines = [];
+    for (var i = 0; i < errorList.length; i++) lines.push(logLine(errorList[i]));
+    var s = JSON.stringify(lines);
+    if (s === errorsSaved) return;
+    errorsSaved = s;
+    store('errors', lines, function () { if (errorsSaved === s) errorsSaved = ''; });
+  }
+  // Errors saved at an earlier close go first, before what this start has logged.
+  function keepEarlier(a) {
+    if (!(a instanceof Array)) return;
+    var old = [];
+    for (var i = Math.max(0, a.length - ERRORS_KEEP); i < a.length; i++) {
+      if (typeof a[i] === 'string') old.push({ at: 0, last: 0, kind: 'earlier', text: a[i].slice(0, 300), n: 1 });
+    }
+    logList = old.concat(logList).slice(-LOG_KEEP);
+    errorList = old.concat(errorList).slice(-ERRORS_KEEP);
+    errorsSaved = JSON.stringify(a);
+  }
+  window.addEventListener('error', function (e) {
+    log('error', 'script: ' + (e && e.message || 'error') + (e && e.lineno ? ' (line ' + e.lineno + ')' : ''));
+  });
+
   var column = document.getElementById('column');
   var rows = [], r = 0, wanted = null;
 
@@ -545,7 +621,7 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   // Saves a value in Glasshouse's storage. A save that fails (Glasshouse not answering, an
   // error, or its 256 KB cap) is tried once more SAVE_RETRY later, with the value as it was,
   // unless a newer value for the same key has been saved since; if that fails too,
-  // failed(err) is called. Logging the failures waits for the event log (#33).
+  // failed(err) is called. Each failure is logged.
   var SAVE_RETRY = 30000, saving = {};
   function store(key, value, failed) {
     if (!G || !G.storage) return;
@@ -560,8 +636,13 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     }
     function missed(first, err) {
       if (saving[key] !== n) return;
-      if (first) setTimeout(function () { if (saving[key] === n) send(false); }, SAVE_RETRY);
-      else if (failed) failed(err);
+      if (first) {
+        log('error', 'storage: saving ' + key + ' failed (' + errText(err) + '), trying again in 30 s');
+        setTimeout(function () { if (saving[key] === n) send(false); }, SAVE_RETRY);
+      } else {
+        log('error', 'storage: saving ' + key + ' failed again (' + errText(err) + ')');
+        if (failed) failed(err);
+      }
     }
   }
   // A short message where the chosen tile's name goes, for four seconds or until the next key.
@@ -1235,7 +1316,7 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   function loaded(err, cat) {
     loadBusy = 0;
     if (loadAgain) { loadAgain = false; load(); return; }
-    if (err) { if (!rows.length) draw(null); loadRetry = setTimeout(load, 2000); return; }
+    if (err) { log('error', 'catalogue: ' + errText(err)); if (!rows.length) draw(null); loadRetry = setTimeout(load, 2000); return; }
     catObj = cat;
     var sig = shape(cat);
     if (sig === lastCat && rows.length) return;
@@ -1422,20 +1503,30 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
       var d = null;
       try { d = JSON.parse(x.responseText); } catch (e) {}
       if (x.status === 200 && d && d.current && typeof d.current.temperature_2m === 'number') { meteo = d; meteoAt = new Date().getTime(); meteoFailedAt = 0; }
-      else meteoFailedAt = new Date().getTime();
+      else {
+        log('error', 'weather: Open-Meteo ' + (x.status !== 200 ? 'answered ' + x.status : 'sent no usable reading'));
+        meteoFailedAt = new Date().getTime();
+      }
       done();
     };
-    x.onerror = x.ontimeout = function () {
-      if (!plain && PLACE.plainHttp) return fetchMeteo(done, true);
+    function missed(how) {
+      var fallBack = !plain && PLACE.plainHttp;
+      log('error', 'weather: Open-Meteo ' + how + (plain ? ' over plain HTTP' : ' over HTTPS') + (fallBack ? ', trying plain HTTP' : ''));
+      if (fallBack) return fetchMeteo(done, true);
       meteoFailedAt = new Date().getTime(); done();
-    };
+    }
+    x.onerror = function () { missed("didn't answer"); };
+    x.ontimeout = function () { missed("didn't answer within 10 s"); };
     x.send();
   }
 
   function fromGlasshouse() {
     if (!G || !G.weather) return;
     G.weather(function (err, w) {
-      if (err || !w || typeof w.temp !== 'number') { showWeather(null, null); return; }
+      if (err || !w || typeof w.temp !== 'number') {
+        log('error', "weather: Glasshouse's " + (err ? 'failed: ' + errText(err) : 'had no temperature'));
+        showWeather(null, null); return;
+      }
       var cond = w.condition ? String(w.condition).replace(/partlycloudy/, 'partly cloudy').replace(/clear-night/, 'clear').replace(/-/g, ', ') : '';
       // Glasshouse picks C or F by the place's country; a launcher isn't always told which.
       var unit = w.unit === 'F' || w.unit === 'C' ? w.unit : '';
@@ -1470,8 +1561,10 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   // they are 10 minutes old; after 30 minutes the widget says it isn't answering. A helper
   // that has never answered (not set up yet) leaves the widget out.
   var FEED_EVERY = 30000, FEED_RETRY = 30000, FEED_STALE = 600, FEED_GONE = 30 * 60;
-  function feed(url, good, show) {
-    var f = { data: null, got: 0, at: 0, wait: 0 };
+  // name: what the log calls it. A feed logs when it stops answering and when it answers
+  // again, not each miss: two feeds missing every 30 seconds would fill the log.
+  function feed(name, url, good, show) {
+    var f = { data: null, got: 0, at: 0, wait: 0, failing: false };
     // Seconds since the device last confirmed these numbers.
     f.age = function () { return (f.data.age || 0) + (new Date().getTime() - f.got) / 1000; };
     f.ask = function (off) {
@@ -1480,17 +1573,24 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
       if (!url || off || now - f.at < f.wait - 1000) return;
       f.at = now;
       var x = new XMLHttpRequest();
-      function miss() { f.wait = waking() ? WAKE_RETRY : FEED_RETRY; show(); }
+      function miss(how) {
+        if (!f.failing) { f.failing = true; log('error', name + ': ' + how); }
+        f.wait = waking() ? WAKE_RETRY : FEED_RETRY; show();
+      }
       x.open('GET', url, true);
       x.timeout = 8000;
       x.onload = function () {
         var d = null;
         try { d = JSON.parse(x.responseText); } catch (e) {}
-        if (x.status !== 200 || !d || !good(d) || (d.age || 0) > FEED_GONE) { miss(); return; }
+        if (x.status !== 200) { miss('the helper answered ' + x.status); return; }
+        if (!d || !good(d)) { miss('the helper sent no usable reading'); return; }
+        if ((d.age || 0) > FEED_GONE) { miss("the helper's reading is over 30 minutes old"); return; }
+        if (f.failing) { f.failing = false; log('event', name + ': answering again'); }
         f.data = d; f.got = new Date().getTime(); f.wait = FEED_EVERY;
         show();
       };
-      x.onerror = x.ontimeout = miss;
+      x.onerror = function () { miss("the helper didn't answer"); };
+      x.ontimeout = function () { miss("the helper didn't answer within 8 s"); };
       x.send();
     };
     // A reading saved before the page last closed (saveNote), taken if there's none yet and
@@ -1532,7 +1632,7 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     cool: '<path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9M9.5 4.5L12 7l2.5-2.5M9.5 19.5L12 17l2.5 2.5"/>'
   };
   var lastIndoor = '';
-  var nest = feed(INDOOR, function (d) { return num(d.temp); }, showIndoor);
+  var nest = feed('nest', INDOOR, function (d) { return num(d.temp); }, showIndoor);
   function indoor() { nest.ask(prefs.nestOff); }
   // What Settings can leave out of the Nest corner.
   var NEST_PARTS = [['icon', 'Icon'], ['target', 'Target temperature']];
@@ -1588,7 +1688,7 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   // from upstream), age (seconds since read) }, the counts over Pi-hole's last 24 hours.
   // Only total and blocked are needed; a stat the helper doesn't send is left off.
   var lastPihole = '', PI_MAX = 4;
-  var pi = feed(PIHOLE, function (d) { return num(d.total) && num(d.blocked); }, showPihole);
+  var pi = feed('pi-hole', PIHOLE, function (d) { return num(d.total) && num(d.blocked); }, showPihole);
   function pihole() { pi.ask(prefs.piOff); }
   function grouped(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
   // 4,074, then 60.4K, 360K, 1.2M. Rounded first, so 99,960 is 100K, not 100.0K.
@@ -2285,7 +2385,7 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
       lp.type = 'lowpass'; lp.frequency.value = 3200; lp.connect(c.destination);
       snd.sfxBus = c.createGain(); snd.sfxBus.connect(lp);
       snd.music = c.createGain(); snd.music.gain.value = 0; snd.music.connect(c.destination);
-    } catch (e) { AC = null; snd.ctx = null; }
+    } catch (e) { AC = null; snd.ctx = null; log('error', "sound: Web Audio didn't start: " + errText(e)); }
     return snd.ctx;
   }
   function hz(m) { return 440 * Math.pow(2, (m - 69) / 12); }
@@ -2293,6 +2393,7 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     var t = theme(), id = prefs.soundPack || (t && (t.sound || PACK_SOUND[t.id]));
     return SOUNDS[id] || SOUNDS.cosmic;
   }
+  function soundName() { var s = soundOf(); for (var k in SOUNDS) if (SOUNDS.hasOwnProperty(k) && SOUNDS[k] === s) return k; return '?'; }
   // A note that swells in and out: att and rel are how long it takes each way.
   function swell(out, wave, m, t, len, peak, att, rel, detune) {
     var c = snd.ctx, o = c.createOscillator(), g = c.createGain();
@@ -2473,20 +2574,20 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     var dir = url.slice(0, url.lastIndexOf('/') + 1), keep = url !== dir + 'loop.wav';
     if (dir !== snd.bytesFor) { snd.bytes = {}; snd.bytesFor = dir; }
     // Decoding takes over the bytes it's given, so kept bytes are decoded from a copy.
-    if (snd.bytes[url]) { decodeMusic(snd.bytes[url].slice(0), done); return; }
+    if (snd.bytes[url]) { decodeMusic(url, snd.bytes[url].slice(0), done); return; }
     if (snd.loading[url]) { snd.loading[url].push(done); return; }
     var waiting = snd.loading[url] = [done];
     var x = new XMLHttpRequest();
     x.open('GET', url, true); x.responseType = 'arraybuffer';
     x.onload = function () {
       var b = x.response;
-      if ((x.status && x.status !== 200) || !b) { finish(null); return; }
-      decodeMusic(keep ? b.slice(0) : b, function (buf) {
+      if ((x.status && x.status !== 200) || !b) { log('error', 'music: ' + url + (x.status && x.status !== 200 ? ' answered ' + x.status : ' sent nothing')); finish(null); return; }
+      decodeMusic(url, keep ? b.slice(0) : b, function (buf) {
         if (buf && keep && dir === snd.bytesFor) snd.bytes[url] = b;
         finish(buf);
       });
     };
-    x.onerror = function () { finish(null); };
+    x.onerror = function () { log('error', "music: " + url + " didn't load"); finish(null); };
     x.send();
     // One decoded copy serves everyone who asked: a file can play from several places at once.
     function finish(buf) {
@@ -2494,8 +2595,9 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
       for (var i = 0; i < waiting.length; i++) waiting[i](buf);
     }
   }
-  function decodeMusic(b, done) {
-    try { snd.ctx.decodeAudioData(b, done, function () { done(null); }); } catch (e) { done(null); }
+  function decodeMusic(url, b, done) {
+    function bad() { log('error', "music: " + url + " couldn't be decoded"); done(null); }
+    try { snd.ctx.decodeAudioData(b, done, bad); } catch (e) { bad(); }
   }
   // Lets go of the kept music, when it's off or the theme's music isn't recorded. Turning it
   // on again fetches its files again, each keeping its size in memory as above: rare enough
@@ -2636,8 +2738,9 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     }
     snd.startTimer = setTimeout(function () {
       if (snd.playing || !prefs.music || away()) return;
-      if (snd.ctx.state === 'suspended') { snd.held = true; return; }
+      if (snd.ctx.state === 'suspended') { snd.held = true; log('event', 'music: waiting, the browser holds audio until a key is pressed'); return; }
       snd.playing = true; snd.fading = false; snd.idleStopped = false;
+      log('event', 'music: starts (' + soundName() + ')');
       snd.music.gain.cancelScheduledValues(snd.ctx.currentTime);
       snd.music.gain.setValueAtTime(.0001, snd.ctx.currentTime);
       playStyle(soundOf());
@@ -2655,6 +2758,7 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
       clearInterval(snd.loop); snd.loop = null;
       dropChain();
       if (!prefs.music) dropMusic();
+      log('event', 'music: stopped');
     }, secs * 1000 + 200);
   }
   // A setting changed: the music follows at once (its loudness, on or off, or a new theme).
@@ -2884,7 +2988,7 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     bgMotion();
     if (now === wasAway) return;
     wasAway = now;
-    if (now) { leftAt = new Date().getTime(); keepPlace(); halt(); musicStop(document.hidden ? .5 : 1.5); leaveSettings(); flushPrefs(); saveNote(); clearTimeout(idleTimer); }
+    if (now) { leftAt = new Date().getTime(); keepPlace(); halt(); musicStop(document.hidden ? .5 : 1.5); leaveSettings(); flushPrefs(); saveNote(); saveErrors(); clearTimeout(idleTimer); }
     else { leftAt = 0; shown = true; start(); load(); wake(); musicStart(prefs.musicWait); }
   }
 
@@ -2929,18 +3033,21 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   function keepPlace() { if (snd.playing && !snd.stopTimer) snd.resume = musicPlace(); }
   // Closing without going away first (a reload, say) tries to save the note too, but the
   // page may be gone before the request is sent: going away is when it's saved for sure.
-  window.addEventListener('pagehide', function () { if (!wasAway) keepPlace(); saveNote(); });
+  window.addEventListener('pagehide', function () { if (!wasAway) keepPlace(); saveNote(); saveErrors(); });
   // At start: takes what the note still has good for. A note from the future (the clock
   // was wrong then, or is now) is trusted for none of it.
   function useNote(n) {
     var now = new Date().getTime();
-    if (!n || typeof n !== 'object' || !(n.at > 0) || n.at > now) return;
+    if (!n) { log('event', 'start: no note saved'); return; }
+    if (typeof n !== 'object' || !(n.at > 0) || n.at > now) { log('event', 'start: the note is unusable (damaged, or from the future)'); return; }
     if (!meteo && n.meteo && n.meteo.current && typeof n.meteo.current.temperature_2m === 'number' &&
         n.meteoFor === meteoFor() && n.meteoAt > 0 && n.meteoAt <= now && now - n.meteoAt < METEO_OLD) { meteo = n.meteo; meteoAt = n.meteoAt; }
     nest.keep(n.nest);
     pi.keep(n.pi);
     if (typeof n.bg === 'string') noteBg = n.bg;
-    if (now - n.at >= RESUME_MS) return;
+    var ago = Math.round((now - n.at) / 60000) + ' min ago';
+    if (now - n.at >= RESUME_MS) { log('event', 'start: a note from ' + ago + ', readings only'); return; }
+    log('event', 'start: a note from ' + ago + ', with the picture and the music');
     note = n;
     if (n.music && typeof n.music === 'object') snd.resume = n.music;
   }
@@ -2949,6 +3056,7 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   // during a movie shows the right time, and the clock keeps turning over meanwhile.
   function peek() { tickClock(); showIndoor(); showPihole(); }
   document.addEventListener('visibilitychange', function () {
+    log('event', document.hidden ? 'hidden' : 'shown');
     if (document.hidden) clearTimeout(clockTimer); else peek();
     awayChanged();
   });
@@ -2973,7 +3081,21 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     if (G && G.storage) G.storage.get('lastTile', function (err, k) { if (!err && typeof k === 'string') wanted = k.replace(/^input:hdmi(\d+)$/, 'input:$1'); load(); });
     else load();
   }
+  // The first line of each start's log: which BespokeUI, kit, browser and screen.
+  (function () {
+    var ua = /Chrome\/[\d.]+/.exec(navigator.userAgent);
+    log('event', 'start: BespokeUI v' + VERSION + (G ? ', Glasshouse kit ' + G.version : ', no Glasshouse') + (ua ? ', ' + ua[0] : '') +
+      ', ' + window.innerWidth + 'x' + window.innerHeight);
+  })();
+  // A failed read lets saving go ahead: what goes wrong now matters more than what couldn't
+  // be read. Gone away already, it saves now, as going away found it not ready.
+  if (G && G.storage) G.storage.get('errors', function (err, a) {
+    if (err) log('error', 'storage: reading the earlier errors failed (' + errText(err) + ')'); else keepEarlier(a);
+    earlierRead = true;
+    if (wasAway) saveErrors();
+  });
   if (G && G.storage) G.storage.get('prefs', function (err, p) {
+    if (err) log('error', 'storage: reading the settings failed (' + errText(err) + ')');
     if (!err && p && typeof p === 'object') {
       for (var key in prefs) if (prefs.hasOwnProperty(key) && p.hasOwnProperty(key) && p[key] !== null && typeof p[key] === typeof prefs[key]) prefs[key] = p[key];
       if (!prefs.usedOrder || !(prefs.usedOrder.keys instanceof Array)) prefs.usedOrder = { day: '', keys: [] };
@@ -3010,7 +3132,8 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     }
     // The note from when the page last closed. A bad one is passed over, never stops the start.
     G.storage.get('resume', function (err2, n) {
-      if (!err2) try { useNote(n); } catch (e) {}
+      if (err2) log('error', 'storage: reading the note failed (' + errText(err2) + ')');
+      else try { useNote(n); } catch (e) { log('error', "start: the note couldn't be used (" + errText(e) + ')'); }
       begin();
     });
   });
@@ -3021,13 +3144,17 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     var lastHome = 0;
     G.onHome(function () {
       var now = new Date().getTime();
+      log('event', 'Home');
       peek(); wake(); musicStart(prefs.musicWait); leaveSettings();
       if (now - lastHome >= 1000) load();
       lastHome = now;
       if (rows.length) { placeRow(rows[r]); placeColumn(); }
     });
     G.onChanged(load);
-    G.onCovered(function (covered) { isCovered = covered; awayChanged(); });
+    G.onCovered(function (covered) {
+      if (covered !== isCovered) log('event', covered ? 'covered by an app' : 'uncovered');
+      isCovered = covered; awayChanged();
+    });
   }
 })();
 </script>
