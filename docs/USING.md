@@ -21,9 +21,12 @@ The first press after that only wakes the screen.
 ## The remote
 
 Left and right, or the Magic Remote's scroll wheel, move along a row. Up and down move
-between rows. OK opens the tile, and Back returns to the first input. Pointing at a tile
-selects it without moving the rows. The number keys 1 to 9 switch HDMI inputs. Each row
-remembers where you left it.
+between rows. To have the wheel move between rows instead, set **Magic Remote wheel** to
+**Up and down** in Glasshouse's dashboard, under **Home customisation → Navigation**. That
+needs Glasshouse 0.178 or later; with older versions the wheel always moves along the row.
+OK opens the tile, and Back returns to the first input. Pointing at a tile selects it
+without moving the rows. The number keys 1 to 9 switch HDMI inputs. Each row remembers
+where you left it.
 
 ## Settings
 
