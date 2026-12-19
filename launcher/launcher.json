@@ -1,0 +1,45 @@
+{
+  "settings": [
+    {
+      "key": "weather.place",
+      "type": "text",
+      "label": "Weather location",
+      "help": "Latitude and longitude in decimal degrees, such as 40.7128, -74.006. Leave it empty to use Glasshouse's own weather.",
+      "placeholder": "40.7128, -74.006",
+      "maxLength": 40
+    },
+    {
+      "key": "weather.unit",
+      "type": "select",
+      "label": "Temperature unit",
+      "options": [
+        { "value": "f", "label": "Fahrenheit" },
+        { "value": "c", "label": "Celsius" }
+      ],
+      "default": "f"
+    },
+    {
+      "key": "weather.plainHttp",
+      "type": "toggle",
+      "label": "Weather over plain HTTP",
+      "help": "For TVs that can't reach Open-Meteo over HTTPS (webOS 3 and some 4). This sends your weather location unencrypted.",
+      "default": false
+    },
+    {
+      "key": "helper.indoor",
+      "type": "text",
+      "label": "Nest helper address",
+      "help": "The Pi helper's indoor address (see the helper guide). Leave it empty to hide the Nest corner.",
+      "placeholder": "http://192.168.1.10:8099/indoor",
+      "maxLength": 200
+    },
+    {
+      "key": "helper.pihole",
+      "type": "text",
+      "label": "Pi-hole helper address",
+      "help": "The Pi helper's Pi-hole address (see the helper guide). Leave it empty to hide the Pi-hole corner.",
+      "placeholder": "http://192.168.1.10:8099/pihole",
+      "maxLength": 200
+    }
+  ]
+}

@@ -45,11 +45,12 @@ function answers(port) {
 
 // PYTHON names the Python to run it with; otherwise py on Windows, python3 elsewhere. The tests
 // use Glasshouse 0.175's kit (API 3, before onWheel), so the same kit runs here and on GitHub
-// whatever the preview's default; tests of API 4 fake what they need on top of it.
+// whatever the preview's default; tests of API 4 fake what they need on top of it. KIT runs
+// them with another of dev/serve.py's kits instead, as a check (KIT=0.183 node run.js).
 async function startServer() {
   const port = await freePort();
   const py = process.env.PYTHON || (process.platform === 'win32' ? 'py' : 'python3');
-  const proc = spawn(py, [path.join(ROOT, 'dev', 'serve.py'), '--port', String(port), '--kit', '0.175'], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
+  const proc = spawn(py, [path.join(ROOT, 'dev', 'serve.py'), '--port', String(port), '--kit', process.env.KIT || '0.175'], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
   proc.stdout.on('data', (d) => { log += d; });
   proc.stderr.on('data', (d) => { log += d; });

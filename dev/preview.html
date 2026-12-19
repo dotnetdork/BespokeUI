@@ -85,6 +85,11 @@
       <option value="off">Pi-hole: blocking turned off</option>
       <option value="none">Pi-hole: helper not answering</option>
     </select>
+    <select id="dash" title="A save on Glasshouse's dashboard (Home customisation, Launcher settings; 0.180 and later). Kit 6 (0.182 and later) uses it at the next heartbeat; older kits at the next load. A place in launcher/config.js wins over it">
+      <option value="">Dashboard: weather place left empty</option>
+      <option value="40.7128, -74.006|f">Dashboard: New York, °F</option>
+      <option value="51.5072, -0.1276|c">Dashboard: London, °C</option>
+    </select>
   </div>
   <div class="group"><b>Page</b>
     <select id="size" title="The page as different TVs give it">
@@ -179,6 +184,11 @@ $('fullsys').onclick = async () => { await post({ fullSystem: !(state && state.f
 $('weather').onchange = async (e) => { await post({ weather: e.target.value }); reload(); focusTv(); };
 $('indoor').onchange = async (e) => { await post({ indoor: e.target.value }); reload(); focusTv(); };
 $('pihole').onchange = async (e) => { await post({ pihole: e.target.value }); reload(); focusTv(); };
+$('dash').onchange = async (e) => {
+  const [place, unit] = e.target.value.split('|');
+  await post({ settings: { 'weather.place': place || null, 'weather.unit': unit || null } });
+  focusTv();
+};
 $('reload').onclick = reload;
 $('eventsBtn').onclick = () => { $('events').classList.toggle('on'); events(); };
 $('eventsClose').onclick = () => $('events').classList.remove('on');

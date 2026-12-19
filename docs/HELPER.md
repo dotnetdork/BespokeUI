@@ -31,7 +31,9 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now bespokeui-helper
 ```
 
-Then point the launcher at it in `launcher/config.js` and build again:
+Then point the launcher at it. With Glasshouse 0.180 or later, put these addresses in its
+dashboard, under Home, Home customisation, Launcher settings (Nest helper address and
+Pi-hole helper address). Or put them in `launcher/config.js` and build again:
 
 ```js
 indoor: 'http://192.168.1.10:8099/indoor',
