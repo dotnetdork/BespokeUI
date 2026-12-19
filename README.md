@@ -28,6 +28,12 @@ You'll need an LG webOS TV that's rooted, with the Homebrew Channel and Glasshou
 installed. [docs/INSTALL.md](docs/INSTALL.md) walks through the rest. The Nest and Pi-hole
 widgets need the Pi helper; everything else works without it.
 
+BespokeUI is made for the latest Glasshouse (0.178 or later). Older versions run it too, with
+less: before 0.178 the Magic Remote's wheel works only while the pointer shows, and before
+0.175 there's no weather unless you set a place in `launcher/config.js`. It's tested on my
+webOS 3.9 TV only. It's written and checked for the older browsers of every TV Glasshouse
+runs on, webOS 2 to 11, but webOS 2 is best effort: no one has tried it there yet.
+
 | Doc | What's in it |
 |---|---|
 | [Install](docs/INSTALL.md) | Rooting, Glasshouse, your settings, putting it on the TV |
