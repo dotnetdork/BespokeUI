@@ -859,7 +859,7 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     var w = (TILE * t.w) + 'vh', s = SHAPES[t.logo];
     if (s) {
       var p = s.box.split(' ');
-      logo.innerHTML = '<svg viewBox="' + s.box + '" fill="#fff" aria-hidden="true"><path d="' + s.d + '"/></svg>';
+      logo.appendChild(frag('<svg viewBox="' + s.box + '" fill="#fff" aria-hidden="true"><path d="' + s.d + '"/></svg>'));
       logo.firstChild.style.width = w;
       logo.firstChild.style.height = (TILE * t.w * (+p[3]) / (+p[2])) + 'vh';
     } else {
@@ -875,7 +875,7 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   function portTile(kind, num) {
     var box = document.createElement('div');
     box.className = 'tile port';
-    box.innerHTML = '<div class="logo port"><small>' + kind + '</small><big>' + num + '</big></div>';
+    box.appendChild(node('div', 'logo port', [node('small', '', kind), node('big', '', num)]));
     return box;
   }
 
@@ -932,7 +932,7 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     var h = 0;
     for (var i = 0; i < title.length; i++) h = (h * 31 + title.charCodeAt(i)) % 9973;
     box.style.background = TINTS[h % TINTS.length];
-    box.innerHTML = '<div class="blank"><b>' + esc(title.charAt(0).toUpperCase()) + '</b><small>' + esc(title) + '</small></div>';
+    fill(box, node('div', 'blank', [node('b', '', title.charAt(0).toUpperCase()), node('small', '', title)]));
   }
 
   // A row scrolls only when its chosen tile would leave the screen, keeping one tile of
@@ -1017,14 +1017,14 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     bodyClass('holding', zone === 'arrange' && !!held);
     var ht = zone === 'arrange' && held && rows[r] && rows[r].tiles[rows[r].c];
     if (zone === 'arrange') {
-      var html = '<b>Arranging tiles</b><i>OK</i>Pick up';
+      var line = [node('b', '', 'Arranging tiles'), node('i', '', 'OK'), 'Pick up'];
       if (ht) {
         var to = ht.kind !== 'app' ? '' : rows[r].name === 'Apps' && rowOn('System') ? 'd' : rows[r].name === 'System' && rowOn('Apps') ? 'u' : '';
-        html = '<b>Moving ' + esc(ht.title) + '</b><i>' + keyArrow('l') + keyArrow('r') + '</i>Move' +
-          (to ? '<i>' + keyArrow(to) + '</i>To ' + (to === 'd' ? 'System' : 'Apps') : '') + '<i>OK</i>Drop';
+        line = [node('b', '', 'Moving ' + ht.title), fixed('i', keyArrow('l') + keyArrow('r')), 'Move',
+          to ? fixed('i', keyArrow(to)) : null, to ? 'To ' + (to === 'd' ? 'System' : 'Apps') : null, node('i', '', 'OK'), 'Drop'];
       }
-      html += '<i>Back</i>' + (ht ? 'Cancel' : 'Done');
-      if (html !== lastStatus) { lastStatus = html; statusEl.innerHTML = html; }
+      line.push(node('i', '', 'Back'), ht ? 'Cancel' : 'Done');
+      lastStatus = putIn(statusEl, line, lastStatus);
     }
     grip(ht || null);
   }
@@ -1049,7 +1049,7 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
       }
       if (gripEl.parentNode !== t.el) t.el.appendChild(gripEl);
     } else if (gripEl.parentNode) gripEl.parentNode.removeChild(gripEl);
-    if (html !== lastGrip) { lastGrip = html; gripEl.innerHTML = html; }
+    if (html !== lastGrip) { lastGrip = html; fill(gripEl, frag(html)); }
   }
 
   // Selects a tile. From the keys or the wheel the rows glide to it; from the
@@ -1142,7 +1142,7 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   function draw(cat) {
     var first = !rows.length;
     var keep = rows.length ? rows[r].tiles[rows[r].c] && rows[r].tiles[rows[r].c].key : wanted;
-    column.innerHTML = '';
+    fill(column, null);
     rows = []; movers = [colMover, pMover];
     var i, j, inputs = (cat && cat.inputs) || [], apps = (cat && cat.apps) || [];
     var lists = { Inputs: [], Apps: [], System: [] }, hid = { Inputs: [], Apps: [], System: [] };
@@ -1326,11 +1326,10 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
 
   var lastClock = '';
   function clock() {
-    var d = new Date(), h = d.getHours(), m = ('0' + d.getMinutes()).slice(-2);
-    var ap = h < 12 ? 'AM' : 'PM';
-    h = h % 12 || 12;
-    var html = h + ':' + m + '<small>' + ap + '</small>';
-    if (html !== lastClock) { lastClock = html; document.getElementById('clock').innerHTML = html; }
+    var d = new Date(), hr = d.getHours(), m = ('0' + d.getMinutes()).slice(-2);
+    var ap = hr < 12 ? 'AM' : 'PM';
+    hr = hr % 12 || 12;
+    if (hr + ':' + m + ap !== lastClock) { lastClock = hr + ':' + m + ap; fill(document.getElementById('clock'), [hr + ':' + m, node('small', '', ap)]); }
   }
 
   // ---- Weather ----
@@ -1348,7 +1347,43 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   function waking() { return new Date().getTime() - wokeAt < WAKE_MS; }
 
   function deg(n) { return Math.round(n) + '\u00b0'; }
-  function esc(s) { return String(s).replace(/[&<>]/g, function (c) { return c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;'; }); }
+
+  // ---- Building the page's parts (#25) ----
+  // Anything that comes from outside this file (app and input names, the weather, the
+  // helper's readings, saved settings) goes in only as text, never as markup. innerHTML is
+  // used only in fixed(), for this file's own markup: its icons, arrows and credits line.
+  // node('span', 'cls', kids): kids is one kid or a list; each is a node, text, or null (left out).
+  function node(tag, cls, kids) { var e = document.createElement(tag); if (cls) e.className = cls; addKids(e, kids); return e; }
+  function addKids(e, kids) {
+    if (kids === null || kids === undefined) return;
+    if (!(kids instanceof Array)) kids = [kids];
+    for (var i = 0; i < kids.length; i++) {
+      var k = kids[i];
+      if (k === null || k === undefined || k === '') continue;
+      e.appendChild(typeof k === 'object' ? k : document.createTextNode(String(k)));
+    }
+  }
+  // An element's contents replaced with kids.
+  function fill(e, kids) { while (e.firstChild) e.removeChild(e.firstChild); addKids(e, kids); }
+  // This file's fixed markup (an icon or arrow) in a tag, or on its own as a fragment.
+  // Each is read once and copied after that, so the corners' redraw every 15 seconds
+  // doesn't read their icons again; there are only as many as this file has.
+  var fixedMade = {};
+  function fixed(tag, markup, cls) {
+    var k = tag + '|' + (cls || '') + '|' + markup, e = fixedMade[k];
+    if (!e) { e = fixedMade[k] = document.createElement(tag); if (cls) e.className = cls; e.innerHTML = markup; }
+    return e.cloneNode(true);
+  }
+  function frag(markup) { var t = fixed('div', markup), f = document.createDocumentFragment(); while (t.firstChild) f.appendChild(t.firstChild); return f; }
+  // Puts kids into e unless they'd look the same as what's there; last is what putIn() last
+  // returned for e. It's markup read back from the built parts, only ever compared.
+  function putIn(e, kids, last, change) {
+    var b = node('div', '', kids), now = b.innerHTML;
+    if (now === last) return last;
+    if (change) change(e, b);
+    else { fill(e, null); while (b.firstChild) e.appendChild(b.firstChild); }
+    return now;
+  }
 
   // Weather icons: Lucide's (lucide.dev, ISC licence, (c) Lucide Icons and Contributors),
   // drawn in white lines on a 24-unit grid. The Nest dial below is ours, in the same style.
@@ -1465,18 +1500,17 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   function showWeather(ico, temp, cond, hi, lo, rain, unit) {
     var el = document.getElementById('weather');
     weatherArgs = arguments;
-    if (temp === null || prefs.wxOff) { el.className = ''; el.innerHTML = ''; lastWeather = ''; return; }
+    if (temp === null || prefs.wxOff) { el.className = ''; fill(el, null); lastWeather = ''; return; }
     function part(id) { return !has(prefs.wxHide, id); }
-    var sub = '';
-    if (hi !== null) { if (part('hilo')) sub += deg(hi) + ' <span class="lo">/ ' + deg(lo) + '</span>'; }
-    else if (cond) sub += esc(cond);
-    if (part('rain') && rain !== null && rain >= 20) sub += DROP + rain + '%';
+    var sub = [];
+    if (hi !== null) { if (part('hilo')) sub.push(deg(hi) + ' ', node('span', 'lo', '/ ' + deg(lo))); }
+    else if (cond) sub.push(cond);
+    if (part('rain') && rain !== null && rain >= 20) sub.push(frag(DROP), rain + '%');
     if (unit === undefined) unit = PLACE.fahrenheit ? 'F' : 'C';
-    var html = '<div class="now">' + (part('icon') ? '<span class="ico">' + icon(ico) + '</span>' : '') + '<span class="temp">' + deg(temp) +
-      (unit ? '<span class="unit">' + unit + '</span>' : '') + '</span></div><div class="sub">' + sub + '</div>';
-    if (html === lastWeather) return;
-    lastWeather = html;
-    el.innerHTML = html;
+    var was = lastWeather;
+    lastWeather = putIn(el, [node('div', 'now', [part('icon') ? fixed('span', icon(ico), 'ico') : null,
+      node('span', 'temp', [deg(temp), unit ? node('span', 'unit', unit) : null])]), node('div', 'sub', sub)], lastWeather);
+    if (lastWeather === was) return;
     el.className = 'on';
   }
 
@@ -1607,10 +1641,11 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   }
   // Puts a widget's new reading in. While it is live, each part that changed (marked
   // data-k, by what it is) fades its new value up; the first reading and stale ones don't.
-  function swap(el, html, live) {
+  function swap(el, b, live) {
     var was = {}, els = el.querySelectorAll('[data-k]'), i, k;
     for (i = 0; i < els.length; i++) was[els[i].getAttribute('data-k')] = els[i].textContent;
-    el.innerHTML = html;
+    fill(el, null);
+    while (b.firstChild) el.appendChild(b.firstChild);
     if (!live) return;
     els = el.querySelectorAll('[data-k]');
     for (i = 0; i < els.length; i++) {
@@ -1619,6 +1654,8 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     }
   }
   function num(v) { return typeof v === 'number' && !isNaN(v); }
+  // A part that fades its new value up when it changes (see swap).
+  function keyed(k, e) { e.setAttribute('data-k', k); return e; }
 
   // ---- Indoor temperature ----
   // The helper answers { temp, heatTo, coolTo (all °C), mode: heat | cool | heatcool | off
@@ -1640,7 +1677,7 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   // otherwise its mode. A mode that is missing or unknown shows an error code, explained in
   // docs/TROUBLESHOOTING.md: NEST-1, no mode sent; NEST-2, a mode number the helper doesn't
   // know (it sends that number as modeRaw).
-  var NEST_MODE = { heat: 'Heat', cool: 'Cool', heatcool: 'Heat &amp; Cool', off: 'Thermostat off' };
+  var NEST_MODE = { heat: 'Heat', cool: 'Cool', heatcool: 'Heat & Cool', off: 'Thermostat off' };
   function showIndoor() {
     var el = document.getElementById('indoor'), d = nest.data, state = nest.state();
     if (state === 'none' || prefs.nestOff) { el.className = 'wid'; lastIndoor = ''; return; }
@@ -1653,13 +1690,13 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     }
     // Heating and cooling show a flame or a snowflake; otherwise the chosen icon.
     function badge(run) {
-      if (!part('icon')) return '';
-      if (!BADGE[run]) return '<span class="badge home">' + nestIcon() + '</span>';
-      return '<span class="badge ' + run + '"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' +
-        BADGE[run] + '</svg></span>';
+      if (!part('icon')) return null;
+      if (!BADGE[run]) return fixed('span', nestIcon(), 'badge home');
+      return fixed('span', '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' +
+        BADGE[run] + '</svg>', 'badge ' + run);
     }
-    var html;
-    if (state === 'gone') html = badge('') + '<span class="side one"><span class="top">Nest isn\u2019t answering</span></span>';
+    var parts;
+    if (state === 'gone') parts = [badge(''), node('span', 'side one', node('span', 'top', 'Nest isn\u2019t answering'))];
     else {
       var run = d.running === 'heat' || d.running === 'cool' ? d.running : '';
       // The bottom line is always the setting; Heat · Cool shows both ends of its range.
@@ -1667,17 +1704,19 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
       if (d.mode === 'heatcool' && num(d.heatTo) && num(d.coolTo)) set = t(d.heatTo) + '/' + t(d.coolTo);
       else if ((d.mode === 'heat' || run === 'heat') && num(d.heatTo)) set = t(d.heatTo);
       else if ((d.mode === 'cool' || run === 'cool') && num(d.coolTo)) set = t(d.coolTo);
-      var now = set && part('target') ? '<span class="bot" data-k="set">Set to ' + set + '</span>' : '';
+      var now = set && part('target') ? keyed('set', node('span', 'bot', 'Set to ' + set)) : null;
       // Old numbers say how old they are, so they don't pass for live ones.
       var top = state === 'stale' ? Math.floor(nest.age() / 60) + ' min ago' :
         run === 'heat' ? 'Heating' : run === 'cool' ? 'Cooling' :
         NEST_MODE.hasOwnProperty(d.mode) ? NEST_MODE[d.mode] :
         'Error: NEST-' + (d.modeRaw != null ? 2 : 1);
       var tone = state === 'stale' ? '' : run ? ' ' + run : NEST_MODE.hasOwnProperty(d.mode) ? '' : ' warn';
-      html = badge(run) + '<span class="big"><b data-k="temp">' + t(d.temp) + '</b></span>' +
-        '<span class="side' + (now ? '' : ' one') + '"><span class="top' + tone + '" data-k="top">' + top + '</span>' + now + '</span>';
+      parts = [badge(run), node('span', 'big', keyed('temp', node('b', '', t(d.temp)))),
+        node('span', 'side' + (now ? '' : ' one'), [keyed('top', node('span', 'top' + tone, top)), now])];
     }
-    if (html !== lastIndoor) { swap(el, html, lastIndoor && state === 'live'); lastIndoor = html; }
+    // Only a live reading replacing one already shown fades in.
+    var fade = !!lastIndoor && state === 'live';
+    lastIndoor = putIn(el, parts, lastIndoor, function (e, b) { swap(e, b, fade); });
     setClass(el, 'wid on' + (state === 'live' ? '' : ' ' + state));
   }
 
@@ -1721,16 +1760,16 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   // Blocking off: coral, struck through.
   function shield(off) {
     var c = off ? '#ff9a76' : '#fff';
-    return '<span class="badge' + (off ? ' warn' : '') + '"><svg viewBox="4.4 1.6 15.2 20.9" aria-hidden="true" fill="' + c + '">' +
+    return fixed('span', '<svg viewBox="4.4 1.6 15.2 20.9" aria-hidden="true" fill="' + c + '">' +
       '<path d="M5.62,2C9.5,2 11.57,4.29 11.77,7.93C12.5,3.57 15.93,4.08 15.93,4.08C16.1,6.55 14.07,8.05 11.77,8.17C11.12,6.81 7.25,3.47 7.25,3.47C7.23,3.5 10.97,6.74 10.83,8.15C8.33,7.88 5.82,6 5.62,2M6.06,13.11L9.92,9.25C11.09,8.08 13,8.08 14.16,9.25L18,13.11C19.19,14.28 19.19,16.18 18,17.35L14.16,21.21C13,22.38 11.09,22.38 9.92,21.21L6.06,17.35C4.89,16.18 4.89,14.28 6.06,13.11M9.39,19.59C9.39,18.36 10.15,16.85 12.09,16.85C13.4,16.85 14.87,18.1 16.31,17.96C14.87,17.92 13.59,16.85 13.59,15.19C13.59,13.86 14.69,12.9 14.69,11.34C14.63,12.33 13.82,13.77 12,13.77C10.59,13.77 9.55,12.63 7.87,12.63C8.58,12.67 10.5,13.3 10.5,15.35C10.5,17 9.39,17.5 9.39,19.59Z"/>' +
-      (off ? '<path d="M5 2.6l14 18.8" fill="none" stroke="' + c + '" stroke-width="1.6" stroke-linecap="round"/>' : '') + '</svg></span>';
+      (off ? '<path d="M5 2.6l14 18.8" fill="none" stroke="' + c + '" stroke-width="1.6" stroke-linecap="round"/>' : '') + '</svg>', 'badge' + (off ? ' warn' : ''));
   }
-  function cell(label, value, cls) { return '<span class="st' + (cls ? ' ' + cls : '') + '"><i>' + esc(label.toUpperCase()) + '</i><b data-k="' + esc(label).replace(/"/g, '&quot;') + '">' + esc(value) + '</b></span>'; }
+  function cell(label, value, cls) { return node('span', 'st' + (cls ? ' ' + cls : ''), [node('i', '', label.toUpperCase()), keyed(label, node('b', '', value))]); }
   function showPihole() {
     var el = document.getElementById('pihole'), d = pi.data, state = pi.state();
     if (state === 'none' || prefs.piOff) { el.className = 'wid'; lastPihole = ''; return; }
-    var html, off = false;
-    if (state === 'gone') html = shield(false) + '<span class="side one"><span class="top">Pi-hole isn\u2019t answering</span></span>';
+    var parts, off = false;
+    if (state === 'gone') parts = [shield(false), node('span', 'side one', node('span', 'top', 'Pi-hole isn\u2019t answering'))];
     else {
       // The stats picked, in the order picked. Blocking turned off keeps them and adds a
       // warning at the end (in place of the last stat when the row is full).
@@ -1743,9 +1782,10 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
       }
       if (!cells.length) cells.push(cell(PI_STATS[0][1], PI_STATS[0][2](d)));
       if (off) { if (cells.length >= PI_MAX) cells.pop(); cells.push(cell('Blocking', 'Off', 'warn')); }
-      html = shield(off) + cells.join('');
+      parts = [shield(off)].concat(cells);
     }
-    if (html !== lastPihole) { swap(el, html, lastPihole && state === 'live'); lastPihole = html; }
+    var fade = !!lastPihole && state === 'live';
+    lastPihole = putIn(el, parts, lastPihole, function (e, b) { swap(e, b, fade); });
     setClass(el, 'wid on' + (state === 'live' ? '' : ' ' + state));
   }
 
@@ -1769,7 +1809,7 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     // Cropped to the teeth's tips (and their stroke), so the gear fills its box top to bottom.
     return '<svg viewBox="1.4 1.4 21.2 21.2" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="' + d + 'Z"/><circle cx="12" cy="12" r="3.2"/></svg>';
   }
-  function drawGear() { gearEl.innerHTML = '<i>' + gearIcon() + '</i>'; }
+  function drawGear() { fill(gearEl, fixed('i', gearIcon())); }
   drawGear();
   // Clicked: opens Settings, or closes them if open (the gear keeps the remote, as with Back).
   gearEl.onclick = function () { if (wake()) return; if (zone === 'panel') { closePanel(false); return; } if (zone === 'arrange') endArrange(); openPanel(); };
@@ -1783,7 +1823,6 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   var BOX_ON = SVG + ' class="box"><rect x="3.5" y="3.5" width="17" height="17" rx="4" fill="currentColor"/><path class="tk" d="M7.5 12.3l3.2 3.2 6-6.4"/></svg>';
   var BOX_OFF = SVG + ' class="box"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/></svg>';
   var TICK = SVG + ' class="tick"><path d="M5.5 12.5l4.2 4.2L18.5 8"/></svg>';
-  var BLANK = '<i></i>';
   // The credits button's mark: Lucide's info (ISC).
   var INFO = SVG + ' class="info"><circle cx="12" cy="12" r="9.5"/><path d="M12 16.5v-5M12 7.8h.01"/></svg>';
   var COPYRIGHT = '\u00a9 2026 Jay Sausa. Licensed under Apache 2.0.<br><a href="https://dotnetdork.dev/" target="_blank" rel="noopener">https://dotnetdork.dev/</a>';
@@ -1949,18 +1988,20 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     if (pFlash && pFlash.i >= items.length) pFlash = null;
     ptitle.textContent = pLevel === 'port' ? portName(pPort) : TITLES[pLevel];
     ptitle.className = pLevel === 'main' ? 'main' : '';
-    var html = '';
+    // Each line has its class from the start, so the fit below is measured as it looks.
+    fill(pinner, null);
+    var into = pinner;
     for (i = 0; i < items.length; i++) {
       var it = items[i];
-      var note = pFlash && pFlash.i === i ? esc(pFlash.text) + BLANK : it.box === true || it.box === false ? (it.val ? esc(it.val) + ' ' : '') + (it.box ? BOX_ON : BOX_OFF) + (it.more ? ONWARD : '') :
-        it.cycle ? PREV + (it.pic ? '<b class="pic">' + it.pic + '</b>' : '') + esc(it.note) + NEXT : (it.note ? esc(it.note) : '') + (it.ck ? TICK : it.more ? ONWARD : it.note ? BLANK : '');
-      if (it.pin && !(items[i - 1] && items[i - 1].pin)) html += '<section class="pins">';
-      html += (it.head ? '<h3>' + esc(it.head) + '</h3>' : '') + (it.rule ? '<hr>' : '') + '<div class="' + itemClass(i) + '">' +
-        (it.icon || '<span>' + esc(it.label) + '</span>' + (note ? '<em>' + note + '</em>' : '')) + '</div>';
+      var note = pFlash && pFlash.i === i ? [pFlash.text, node('i')] :
+        it.box === true || it.box === false ? [it.val ? it.val + ' ' : null, frag(it.box ? BOX_ON : BOX_OFF), it.more ? frag(ONWARD) : null] :
+        it.cycle ? [frag(PREV), it.pic ? fixed('b', it.pic, 'pic') : null, it.note, frag(NEXT)] :
+        it.note || it.ck || it.more ? [it.note, it.ck ? frag(TICK) : it.more ? frag(ONWARD) : node('i')] : null;
+      if (it.pin && into === pinner) { into = node('section', 'pins'); pinner.appendChild(into); }
+      addKids(into, [it.head ? node('h3', '', it.head) : null, it.rule ? node('hr') : null,
+        node('div', itemClass(i), it.icon ? frag(it.icon) : [node('span', '', it.label), note ? node('em', '', note) : null])]);
     }
-    if (items[items.length - 1].pin) html += (pLevel === 'main' ? '<p class="legal">' + COPYRIGHT + '</p>' : '') + '</section>';
-    // Each line has its class from the start, so the fit below is measured as it looks.
-    pinner.innerHTML = html;
+    if (items[items.length - 1].pin && pLevel === 'main') into.appendChild(fixed('p', COPYRIGHT, 'legal'));
     pinner.className = pLevel === 'main' ? 'full' : '';
     var divs = pinner.getElementsByTagName('div');
     // Reset pinned to the foot only while the lines above leave it room.
