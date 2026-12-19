@@ -17,6 +17,13 @@ module.exports = async (base, { scenario, ok }) => {
   const same = (a, b) => a.row === b.row && a.col === b.col;
   const show = (w) => 'row ' + w.row + ', tile ' + w.col;
   const pause = (page) => page.waitForTimeout(150);
+  // Where the test starts. Chrome on some systems sends one pointer move as the page loads,
+  // and a pointer away from the chosen tile hides the choice (nothing shows as chosen).
+  // The first arrow after that only shows the choice again, without moving.
+  const start = async (page) => {
+    if ((await where(page)).row < 0) { await page.keyboard.press('ArrowLeft'); await pause(page); }
+    return where(page);
+  };
 
   function withOnWheel(direction) {
     return {
@@ -39,7 +46,7 @@ module.exports = async (base, { scenario, ok }) => {
   }
 
   await scenario('Kit API 4, wheel along the row: a notch is Right or Left', base, withOnWheel('horizontal'), async ({ page }) => {
-    const a = await where(page);
+    const a = await start(page);
     ok(a.row >= 0 && a.col >= 0, 'a tile is chosen at the start: ' + show(a));
     await page.evaluate(() => window.__notch(1)); await pause(page);
     const b = await where(page);
@@ -53,7 +60,7 @@ module.exports = async (base, { scenario, ok }) => {
   });
 
   await scenario('Kit API 4, wheel up and down: a notch is Down or Up', base, withOnWheel('vertical'), async ({ page }) => {
-    const a = await where(page);
+    const a = await start(page);
     await page.keyboard.press('ArrowDown'); await pause(page);
     const byKey = await where(page);
     await page.keyboard.press('ArrowUp'); await pause(page);
@@ -78,7 +85,7 @@ module.exports = async (base, { scenario, ok }) => {
   });
 
   await scenario('Older kits: the browser\'s wheel moves along the row', base, {}, async ({ page }) => {
-    const a = await where(page);
+    const a = await start(page);
     await page.mouse.move(960, 300);
     await page.mouse.wheel(0, 100); await pause(page);
     const b = await where(page);
