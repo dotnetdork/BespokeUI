@@ -1,12 +1,10 @@
 'use strict';
 // Text from outside BespokeUI (app names and the weather from Glasshouse) shows as plain text,
 // even when it holds HTML characters (#25).
-const fs = require('fs');
-const path = require('path');
 const EVIL = '<img src="x" onerror="window.__ran=1">Tom & <b>Jerry</b>';
 module.exports = async (base, { scenario, ok }) => {
-  const cat = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'dev', 'snapshot', 'catalogue.json'), 'utf-8'));
-  cat.apps.push({ id: 'test.evil', title: EVIL });
+  // A catalogue of its own, so the test doesn't depend on the preview's snapshot.
+  const cat = { apps: [{ id: 'test.plain', title: 'Plain' }, { id: 'test.evil', title: EVIL }], devices: [] };
   await scenario('An app name and a weather condition with HTML characters', base, {
     route: async (u, route) => {
       if (u.hostname !== 'localhost') return false;
