@@ -2,7 +2,7 @@
 // The Magic Remote's wheel (#13). With onWheel (kit API 4, Glasshouse 0.178 and later), each notch comes with the
 // owner's direction: 'horizontal' moves along the row as Left/Right do, 'vertical' between
 // rows as Up/Down do, and a notch the browser also reports counts once. Without onWheel
-// (older kits, as the preview's), the browser's wheel moves along the row.
+// (older kits, as the tests' own, 0.175), the browser's wheel moves along the row.
 // The fake onWheel below stands in for the kit's: it passes the browser's wheel events on,
 // and window.__notch(step) sends a notch as the TV's wheel stream would.
 

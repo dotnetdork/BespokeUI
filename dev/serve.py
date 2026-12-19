@@ -3,9 +3,11 @@
 
     py dev/serve.py                 then open http://localhost:8765/
     py dev/serve.py --port 9000
+    py dev/serve.py --kit 0.175     start with an older Glasshouse's kit (or tv: the TV's own)
 
 The launcher page gets Glasshouse's own home-kit.js first in its <head>, as on
-the TV, and this server answers the requests home-kit.js makes (/api/home/...)
+the TV (Glasshouse 0.178's unless --kit or the preview chooses another), and
+this server answers the requests home-kit.js makes (/api/home/...)
 from dev/snapshot/, which dev/snapshot.py copies from the TV. Nothing here
 talks to the TV: opening a tile only logs it. Without a snapshot it uses a
 small demo list of apps and inputs.
@@ -13,10 +15,10 @@ small demo list of apps and inputs.
 Standard library only. Serves on localhost only.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
-import shutil
 import sys
 import threading
 import time
@@ -30,10 +32,16 @@ LAUNCHER = os.path.join(ROOT, 'launcher')
 SNAP = os.path.join(HERE, 'snapshot')
 STORE = os.path.join(SNAP, 'store.json')          # the working copy the launcher writes
 STORE_TV = os.path.join(SNAP, 'store.tv.json')    # as copied from the TV, for Reset
-KIT = os.path.join(SNAP, 'home-kit.js')
-# The Glasshouse release on the TV; its home-kit.js is fetched from here when
-# no snapshot has been taken yet (MIT licence, github.com/rorygallagher2024/glasshouse).
-KIT_URL = 'https://raw.githubusercontent.com/rorygallagher2024/glasshouse/v0.175.0/server/assets/home-kit.js'
+KIT_TV = os.path.join(SNAP, 'home-kit.js')     # the TV's own, as dev/snapshot.py copies it
+# Glasshouse's home-kit.js from its releases (MIT licence, github.com/rorygallagher2024/glasshouse),
+# fetched once into dev/snapshot/kits/ and checked against these SHA-256 sums. 0.178 is the
+# latest kit (API 4, with onWheel); 0.175 is the one before it (API 3), for the older path.
+KITS = {
+    '0.178': ('v0.178.0', 'b5da33bc309bb98083ff56311775a0fa160aeb62d333a783a84276508a10bda0'),
+    '0.175': ('v0.175.0', '6958329ce192c1a3dfdaf0968d396bb1a44fa63a31be8a0a4117c180d2b8d40d'),
+}
+KIT_URL = 'https://raw.githubusercontent.com/rorygallagher2024/glasshouse/%s/server/assets/home-kit.js'
+KIT_LOCK = threading.Lock()  # one fetch of a kit at a time
 STORE_LIMIT = 256 * 1024
 
 # The only kinds of file the preview serves: what the launcher, its packs and the
@@ -87,11 +95,14 @@ STATE = {
     'covered': False,       # an app is "open" over the launcher
     'layoutVersion': 1,     # raised to make home-kit.js call onChanged
     'off': {},              # input id -> True/False, overriding "nothing plugged in"
-    'weather': 'live',      # live | glasshouse | none
+    'weather': 'live',      # live | glasshouse (a place in °F) | glasshouse-c (a place in °C) | none
     'indoor': 'live',       # live (the real helper on the Pi) | heating | cooling | idle | none (not answering)
     'pihole': 'live',       # live (the real helper on the Pi) | on | off (blocking turned off) | none (not answering)
     'opened': [],           # what the launcher asked to open, newest last
     'fullSystem': False,    # add MORE_SYSTEM to the app list
+    'kit': '0.178',         # which home-kit.js: a key of KITS, or 'tv' for dev/snapshot's (set by --kit)
+    'wheelDirection': 'horizontal',  # the dashboard's Magic Remote wheel: horizontal | vertical
+    'close': 'off',         # Glasshouse closing the page while covered: off | 120 (2 minutes) | 10 (seconds)
 }
 
 
@@ -118,6 +129,7 @@ def write_json(path, value):
 def catalogue():
     cat = read_json(os.path.join(SNAP, 'catalogue.json'), None) or json.loads(json.dumps(DEMO))
     with LOCK:
+        cat['layout'] = dict(cat.get('layout') or {}, wheelDirection=STATE['wheelDirection'])
         for d in cat.get('devices') or []:
             if d.get('id') in STATE['off']:
                 d['unused'] = STATE['off'][d['id']]
@@ -141,14 +153,58 @@ def _store_values():
     return read_json(STORE, {})
 
 
+def kit_bytes(which):
+    """The chosen home-kit.js, as Glasshouse serves it."""
+    if which == 'tv':
+        with open(KIT_TV, 'rb') as f:
+            return f.read()
+    tag, sha = KITS[which]
+    path = os.path.join(SNAP, 'kits', 'home-kit-%s.js' % tag)
+    with KIT_LOCK:
+        if not os.path.exists(path):
+            print('home-kit.js: fetching Glasshouse %s\'s from GitHub' % tag)
+            with urllib.request.urlopen(KIT_URL % tag, timeout=20) as r:
+                data = r.read()
+            if hashlib.sha256(data).hexdigest() != sha:
+                raise OSError('Glasshouse %s\'s home-kit.js from GitHub is not the expected file' % tag)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path + '.tmp', 'wb') as f:
+                f.write(data)
+            os.replace(path + '.tmp', path)
+    with open(path, 'rb') as f:
+        data = f.read()
+    if hashlib.sha256(data).hexdigest() != sha:
+        raise OSError('dev/snapshot/kits/home-kit-%s.js has changed: delete it to fetch it again' % tag)
+    return data
+
+
 def kit():
-    if not os.path.exists(KIT):
-        print('home-kit.js: not in dev/snapshot yet, fetching Glasshouse v0.175.0\'s from GitHub')
-        os.makedirs(SNAP, exist_ok=True)
-        with urllib.request.urlopen(KIT_URL, timeout=20) as r, open(KIT, 'wb') as f:
-            shutil.copyfileobj(r, f)
-    with open(KIT, 'rb') as f:
-        return f.read()
+    """The kit, with Glasshouse's two-minute close shortened for the quick test."""
+    with LOCK:
+        which, close = STATE['kit'], STATE['close']
+    data = kit_bytes(which)
+    if close == '10':
+        quick = re.sub(rb'CLOSE_BEHIND_MS\s*=\s*120000\b', b'CLOSE_BEHIND_MS = 10000', data, count=1)
+        if quick == data:
+            print('home-kit.js: this kit has no two-minute close to shorten; it closes after its own time')
+        data = quick
+    return data
+
+
+def tv_kit():
+    """True when dev/snapshot.py has copied the TV's own kit. (The preview once fetched
+    0.175's to the same place when there was no snapshot, so a kit without the rest of a
+    snapshot isn't taken for the TV's.)"""
+    return os.path.exists(KIT_TV) and snapshot_ok()
+
+
+def kit_version(which):
+    """The kit's API version (Glasshouse.version), read from its text."""
+    try:
+        m = re.search(rb'\bversion: (\d+),', kit_bytes(which))
+        return int(m.group(1)) if m else None
+    except (OSError, KeyError):
+        return None
 
 
 # Dev-only additions to the launcher page, after home-kit.js:
@@ -166,6 +222,11 @@ SHIM = r'''(function () {
   }
   window.addEventListener('keydown', back, true);
   window.addEventListener('keyup', back, true);
+  // Glasshouse's kit closes a standalone launcher after two minutes behind an app. A page in
+  // the preview's frame can't close itself, so it tells the preview, which stands in for that.
+  window.close = function () {
+    if (window.parent !== window) window.parent.postMessage({ bespokePreview: 'closed' }, location.origin);
+  };
   // The Nest helper lives on the home network; here this server stands in for it. Without
   // a config.js, these addresses turn the corner widgets on, for the buttons to drive.
   if (!window.BESPOKE) window.BESPOKE = { indoor: 'http://helper:8099/indoor', pihole: 'http://helper:8099/pihole' };
@@ -283,7 +344,11 @@ class Handler(BaseHTTPRequestHandler):
         if p.startswith('/home/launcher/'):
             return self.file(LAUNCHER, urllib.parse.unquote(p[len('/home/launcher/'):]))
         if p == '/assets/home-kit.js':
-            return self.send(200, kit(), 'application/javascript; charset=utf-8')
+            try:
+                return self.send(200, kit(), 'application/javascript; charset=utf-8')
+            except OSError as e:
+                print('home-kit.js: %s' % e)
+                return self.send(503, 'console.error(%s);' % json.dumps('home-kit.js: ' + str(e)), 'application/javascript; charset=utf-8')
         if p == '/dev/shim.js':
             with LOCK:
                 block = STATE['weather'] != 'live'
@@ -292,6 +357,9 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 s = dict(STATE, opened=STATE['opened'][-20:])
             s['snapshot'] = snapshot_ok()
+            s['kits'] = [{'id': k, 'label': 'Glasshouse ' + k} for k in KITS]
+            if tv_kit():
+                s['kits'].append({'id': 'tv', 'label': "The TV's (kit %s)" % (kit_version('tv') or '?')})
             return self.send(200, s)
         if p == '/dev/pihole':
             with LOCK:
@@ -346,6 +414,9 @@ class Handler(BaseHTTPRequestHandler):
                 mode = STATE['weather']
             if mode == 'none':
                 return self.send(200, {'ok': False})
+            if mode == 'glasshouse-c':
+                # A place where Glasshouse reads in Celsius: its kit passes the number on without the unit.
+                return self.send(200, {'ok': True, 'condition': 'rainy', 'temp': 12, 'city': 'Demo', 'unit': 'C', 'source': 'internet'})
             w = read_json(os.path.join(SNAP, 'weather.json'), None)
             if not (w and w.get('ok')):
                 w = {'ok': True, 'condition': 'partlycloudy', 'temp': 41, 'city': 'Demo'}
@@ -360,7 +431,8 @@ class Handler(BaseHTTPRequestHandler):
         if p == '/api/home/beat':
             with LOCK:
                 return self.send(200, {'ok': True, 'launcher': 'own', 'build': 'dev', 'covered': STATE['covered'],
-                                       'saver': False, 'standalone': False, 'enabled': True,
+                                       'saver': False, 'standalone': STATE['close'] != 'off', 'enabled': True,
+                                       'wheelDirection': STATE['wheelDirection'],
                                        'layoutVersion': STATE['layoutVersion']})
         if p == '/api/home/open':
             kind, ident = b.get('kind'), b.get('id')
@@ -394,7 +466,7 @@ class Handler(BaseHTTPRequestHandler):
                     STATE['layoutVersion'] += 1
                 if isinstance(b.get('off'), dict):
                     STATE['off'].update({str(k): bool(v) for k, v in b['off'].items()})
-                if b.get('weather') in ('live', 'glasshouse', 'none'):
+                if b.get('weather') in ('live', 'glasshouse', 'glasshouse-c', 'none'):
                     STATE['weather'] = b['weather']
                 if b.get('indoor') in ('live', 'heating', 'cooling', 'idle', 'none'):
                     STATE['indoor'] = b['indoor']
@@ -403,6 +475,12 @@ class Handler(BaseHTTPRequestHandler):
                 if 'fullSystem' in b:
                     STATE['fullSystem'] = bool(b['fullSystem'])
                     STATE['layoutVersion'] += 1
+                if isinstance(b.get('kit'), str) and (b['kit'] in KITS or (b['kit'] == 'tv' and tv_kit())):
+                    STATE['kit'] = b['kit']
+                if b.get('wheelDirection') in ('horizontal', 'vertical'):
+                    STATE['wheelDirection'] = b['wheelDirection']
+                if b.get('close') in ('off', '120', '10'):
+                    STATE['close'] = b['close']
                 if b.get('clearLog'):
                     STATE['opened'] = []
             if b.get('resetStore'):
@@ -415,7 +493,12 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--port', type=int, default=8765)
+    ap.add_argument('--kit', choices=sorted(KITS) + ['tv'], default='0.178',
+                    help="which Glasshouse home-kit.js to start with (tv: dev/snapshot's, from the TV)")
     args = ap.parse_args()
+    if args.kit == 'tv' and not tv_kit():
+        sys.exit('No home-kit.js in dev/snapshot yet: run dev/snapshot.py with the TV on, or choose a --kit version.')
+    STATE['kit'] = args.kit
     sys.stdout.reconfigure(line_buffering=True)
     try:
         httpd = ThreadingHTTPServer(('127.0.0.1', args.port), Handler)

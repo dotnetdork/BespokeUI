@@ -9,11 +9,11 @@
   html, body { margin: 0; height: 100%; background: #111; color: #ddd; font: 13px/1.4 system-ui, sans-serif; }
   body { display: flex; flex-direction: column; }
   #stage { flex: 1; position: relative; overflow: hidden; }
-  #tv { position: absolute; width: 1920px; height: 1080px; transform-origin: 0 0; box-shadow: 0 0 0 1px #333, 0 10px 40px #000; }
-  #tv iframe { width: 1920px; height: 1080px; border: 0; display: block; background: #000; }
-  #covered { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; flex-direction: column; gap: 24px;
-    background: rgba(8,8,8,.94); color: #eee; font-size: 40px; text-align: center; }
-  #covered small { font-size: 24px; color: #999; }
+  #tv { position: absolute; transform-origin: 0 0; box-shadow: 0 0 0 1px #333, 0 10px 40px #000; --u: 1; }
+  #tv iframe { border: 0; display: block; background: #000; }
+  #covered { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; flex-direction: column; gap: calc(24px * var(--u));
+    background: rgba(8,8,8,.94); color: #eee; font-size: calc(40px * var(--u)); text-align: center; }
+  #covered small { font-size: calc(24px * var(--u)); color: #999; }
   #covered.on { display: flex; }
   #bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 10px 14px; background: #1b1b1b; border-top: 1px solid #2a2a2a; }
   .group { display: flex; align-items: center; gap: 6px; }
@@ -24,27 +24,52 @@
   #keys { color: #888; }
   #log { color: #9c9; min-width: 12em; }
   #mode { margin-left: auto; color: #888; }
+  #sees { color: #888; }
+  #events { position: absolute; top: 0; right: 0; bottom: 0; width: min(42em, 45%); display: none; flex-direction: column;
+    background: rgba(17,17,17,.96); border-left: 1px solid #2a2a2a; }
+  #events.on { display: flex; }
+  #events header { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid #2a2a2a; color: #888; }
+  #events header b { color: #ddd; font-weight: 600; margin-right: auto; }
+  #eventText { flex: 1; margin: 0; padding: 10px 12px; overflow: auto; font: 12px/1.5 ui-monospace, Consolas, monospace; color: #cfc; white-space: pre-wrap; }
 </style>
 </head>
 <body>
 <div id="stage">
   <div id="tv">
-    <iframe id="frame" src="/home/launcher/" title="The launcher, at the TV's 1920×1080"></iframe>
-    <div id="covered"><div id="coveredText">An app is open</div><small>Press Home (below) to come back to the launcher</small></div>
+    <iframe id="frame" src="/home/launcher/" title="The launcher, at TV size"></iframe>
+    <div id="covered"><div id="coveredText">An app is open</div><small id="coveredHint">Press Home (below) to come back to the launcher</small></div>
+  </div>
+  <div id="events" aria-label="The launcher's event log">
+    <header><b>Event log</b><span>bespokeLog(), as the launcher keeps it</span><button id="eventsClose">Close</button></header>
+    <pre id="eventText"></pre>
   </div>
 </div>
 <div id="bar">
-  <div class="group"><b>Remote</b><button id="home" title="The remote's Home button">Home</button></div>
+  <div class="group"><b>Remote</b><button id="home" title="The remote's Home button">Home</button>
+    <button id="notchUp" title="One notch of the Magic Remote's wheel with the pointer hidden. Glasshouse 0.178 and later pass it on; before that the page never sees it. Rolling your mouse's wheel over the TV is a notch with the pointer showing.">Wheel ▲</button>
+    <button id="notchDown" title="One notch of the Magic Remote's wheel with the pointer hidden">Wheel ▼</button>
+    <select id="wheelDir" title="Glasshouse's Magic Remote wheel setting (dashboard, Home tab, Navigation). The launcher hears of a change at the next heartbeat, within 5 s">
+      <option value="horizontal">Wheel: left and right</option>
+      <option value="vertical">Wheel: up and down</option>
+    </select>
+  </div>
   <div class="group"><b>TV</b>
     <button id="cover" title="Something covers the launcher, as an app or the screen saver does">Cover</button>
     <button id="changed" title="An app installed or removed: Glasshouse tells the launcher to ask again">App list changed</button>
     <button id="fullsys" title="Add ten more LG apps, so the System row runs past the edge of the screen">Fill System row</button>
+    <select id="close" title="On webOS 2 to 6 the launcher is its own app, and Glasshouse closes it once an app has covered it for 2 minutes. The next Home starts it cold, from its saved settings">
+      <option value="off">Never closed (webOS 7 and later)</option>
+      <option value="120">Closed 2 min behind an app (webOS 2 to 6)</option>
+      <option value="10">Closed 10 s behind an app (quick test)</option>
+    </select>
+    <span id="sees" title="What the launcher itself has been told. Glasshouse tells it at each heartbeat, every 5 s, so it can lag behind Cover and Home"></span>
   </div>
   <div class="group" id="inputs" title="A device switched on or off. The launcher notices within 30 s, or at once on Home"><b>Devices</b></div>
   <div class="group"><b>Weather</b>
     <select id="weather" title="Where the weather comes from">
       <option value="live">Open-Meteo (live)</option>
       <option value="glasshouse">Open-Meteo unreachable: Glasshouse's reading</option>
+      <option value="glasshouse-c">Open-Meteo unreachable: Glasshouse's, a place in °C</option>
       <option value="none">No weather at all</option>
     </select>
     <select id="indoor" title="The Nest helper's indoor temperature">
@@ -62,6 +87,13 @@
     </select>
   </div>
   <div class="group"><b>Page</b>
+    <select id="size" title="The page as different TVs give it">
+      <option value="1080">1920×1080</option>
+      <option value="2160">3840×2160</option>
+      <option value="1080x2">1920×1080 at 2x (4K TVs)</option>
+    </select>
+    <select id="kit" title="Which Glasshouse's home-kit.js the page gets. Changing it reloads the page"></select>
+    <button id="eventsBtn" title="The launcher's event log: covered, hidden, Home, the music, errors">Event log</button>
     <button id="reload">Reload</button>
     <button id="reset" title="Saved settings back to the TV's, as copied by dev/snapshot.py">Reset saved settings</button>
   </div>
@@ -72,21 +104,33 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const frame = $('frame');
-let state = null;
+let state = null, closed = false, note = null;
 
+// The page's size in CSS pixels, and its zoom: at 2x the page is still 1920×1080, but
+// drawn with two screen pixels to each (devicePixelRatio 2), as on a 4K TV.
+const SIZES = { 1080: [1920, 1080, 1], 2160: [3840, 2160, 1], '1080x2': [1920, 1080, 2] };
+let size = SIZES[1080];
 function fit() {
-  const s = $('stage'), k = Math.min(s.clientWidth / 1920, s.clientHeight / 1080);
+  const [w, h, z] = size, W = w * z, H = h * z;
+  const s = $('stage'), k = Math.min(s.clientWidth / W, s.clientHeight / H);
   const tv = $('tv');
-  tv.style.transform = `scale(${k})`;
-  tv.style.left = (s.clientWidth - 1920 * k) / 2 + 'px';
-  tv.style.top = (s.clientHeight - 1080 * k) / 2 + 'px';
+  Object.assign(frame.style, { width: w + 'px', height: h + 'px', zoom: z });
+  Object.assign(tv.style, { width: W + 'px', height: H + 'px', transform: `scale(${k})` });
+  tv.style.setProperty('--u', W / 1920);
+  tv.style.left = (s.clientWidth - W * k) / 2 + 'px';
+  tv.style.top = (s.clientHeight - H * k) / 2 + 'px';
 }
 new ResizeObserver(fit).observe($('stage'));
 
 const focusTv = () => frame.contentWindow && frame.contentWindow.focus();
 frame.addEventListener('load', focusTv);
 const post = (body) => fetch('/dev/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-function reload() { frame.contentWindow.location.reload(); }
+function reload() {
+  if (closed) return;
+  frame.contentWindow.location.reload();
+}
+// The page's own Glasshouse kit, while it's loaded.
+const kitOf = () => { try { return frame.contentWindow.Glasshouse || null; } catch (e) { return null; } };
 
 // Each control hands the keys back to the TV screen afterwards.
 document.querySelectorAll('#bar button, #bar select').forEach((el) => el.addEventListener('click', () => setTimeout(focusTv, 0)));
@@ -94,10 +138,41 @@ document.querySelectorAll('#bar button, #bar select').forEach((el) => el.addEven
 $('home').onclick = async () => {
   await post({ covered: false });
   $('covered').classList.remove('on');
-  // home-kit.js turns webOS's relaunch event into Glasshouse.onHome.
-  frame.contentDocument.dispatchEvent(new Event('webOSRelaunch'));
+  if (closed) {
+    // Closed by Glasshouse: Home starts the launcher cold, with only what it saved.
+    closed = false;
+    frame.src = '/home/launcher/';
+  } else {
+    // home-kit.js turns webOS's relaunch event into Glasshouse.onHome.
+    frame.contentDocument.dispatchEvent(new Event('webOSRelaunch'));
+  }
   poll();
 };
+// The shim's stand-in for window.close(): Glasshouse closed the launcher behind an app.
+window.addEventListener('message', (e) => {
+  if (e.origin !== location.origin || e.source !== frame.contentWindow || !e.data || e.data.bespokePreview !== 'closed') return;
+  closed = true;
+  frame.src = 'about:blank';
+  poll();
+});
+// A notch with the pointer hidden. Kit 4 (Glasshouse 0.178) passes it on from the TV's
+// wheel stream; in the preview its stand-in is the page's own wheel event, which the kit
+// also listens to. Older kits have no stream, so on the TV the page never hears of it.
+function notch(step) {
+  const g = kitOf();
+  if (!g || closed) return;
+  if (!(g.version >= 4)) { note = { text: `Kit ${g.version}: a wheel turn with the pointer hidden never reaches the page`, until: Date.now() + 5000 }; poll(); return; }
+  const w = frame.contentWindow;
+  frame.contentDocument.dispatchEvent(new w.WheelEvent('wheel', { deltaY: step * 100, bubbles: true, cancelable: true }));
+}
+$('notchUp').onclick = () => notch(-1);
+$('notchDown').onclick = () => notch(1);
+$('wheelDir').onchange = (e) => post({ wheelDirection: e.target.value });
+// Both take effect as the page loads: now, or at the next Home while it's closed.
+function later() { note = { text: 'Takes effect when Home starts the launcher again', until: Date.now() + 5000 }; poll(); }
+$('close').onchange = async (e) => { await post({ close: e.target.value }); closed ? later() : reload(); };
+$('kit').onchange = async (e) => { await post({ kit: e.target.value }); closed ? later() : reload(); };
+$('size').onchange = (e) => { size = SIZES[e.target.value]; fit(); };
 $('cover').onclick = async () => { await post({ covered: !(state && state.covered) }); poll(); };
 $('changed').onclick = () => post({ changed: true });
 $('fullsys').onclick = async () => { await post({ fullSystem: !(state && state.fullSystem) }); await poll(); reload(); };
@@ -105,6 +180,8 @@ $('weather').onchange = async (e) => { await post({ weather: e.target.value }); 
 $('indoor').onchange = async (e) => { await post({ indoor: e.target.value }); reload(); focusTv(); };
 $('pihole').onchange = async (e) => { await post({ pihole: e.target.value }); reload(); focusTv(); };
 $('reload').onclick = reload;
+$('eventsBtn').onclick = () => { $('events').classList.toggle('on'); events(); };
+$('eventsClose').onclick = () => $('events').classList.remove('on');
 $('reset').onclick = async () => { await post({ resetStore: true }); reload(); };
 
 async function inputs() {
@@ -122,21 +199,43 @@ async function inputs() {
   }
 }
 
+// The launcher's event log, kept at the bottom while you're reading the newest lines.
+function events() {
+  if (!$('events').classList.contains('on')) return;
+  const pre = $('eventText'), atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 4;
+  let text;
+  try { text = frame.contentWindow.bespokeLog ? frame.contentWindow.bespokeLog() : ''; } catch (e) { text = ''; }
+  text = closed ? 'The launcher is closed. Press Home to start it again.' : text || 'Nothing logged yet.';
+  if (pre.textContent !== text) pre.textContent = text;
+  if (atEnd) pre.scrollTop = pre.scrollHeight;
+}
+
 async function poll() {
   state = await (await fetch('/dev/state')).json();
   $('cover').textContent = state.covered ? 'Uncover' : 'Cover';
   $('fullsys').textContent = state.fullSystem ? 'Normal System row' : 'Fill System row';
   const last = state.opened[state.opened.length - 1];
-  $('log').textContent = last ? `Opened ${last.kind} ${last.id || ''} at ${last.at}` : '';
+  $('log').textContent = note && Date.now() < note.until ? note.text : last ? `Opened ${last.kind} ${last.id || ''} at ${last.at}` : '';
   $('coveredText').textContent = last && state.covered ? `${last.kind === 'input' ? 'Input' : 'App'} “${last.id}” is open (pretend)` : 'Something covers the launcher';
-  $('covered').classList.toggle('on', state.covered);
+  $('covered').classList.toggle('on', state.covered || closed);
+  if (closed) $('coveredText').textContent = 'Glasshouse closed the launcher behind the app';
+  $('coveredHint').textContent = closed ? 'Press Home (below) to start it again, cold' : 'Press Home (below) to come back to the launcher';
+  const g = kitOf();
+  $('sees').textContent = closed ? 'Launcher: closed' : g && g.isCovered ? `Launcher: ${g.isCovered() ? 'covered' : 'not covered'} (kit ${g.version})` : '';
+  $('wheelDir').value = state.wheelDirection;
+  $('close').value = state.close;
+  if ($('kit').options.length !== state.kits.length) {
+    $('kit').replaceChildren(...state.kits.map((k) => new Option(k.label, k.id)));
+  }
+  $('kit').value = state.kit;
+  events();
   $('weather').value = state.weather;
   $('indoor').value = state.indoor;
   $('pihole').value = state.pihole;
   $('mode').textContent = state.snapshot ? 'Using the TV snapshot' : 'Demo list: run dev/snapshot.py with the TV on';
 }
 setInterval(poll, 1000);
-poll(); inputs(); fit();
+fit(); poll(); inputs();
 </script>
 </body>
 </html>
