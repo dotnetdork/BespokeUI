@@ -36,11 +36,28 @@ at `http://localhost:8765/` (or `127.0.0.1`) in a current browser. Requests from
 site's page, from another port, or from a browser too old to say where a request came from
 are refused with a 403.
 
-The preview shows the launcher at TV size with Glasshouse's own `home-kit.js`. Opening a
-tile only logs it. Settings save to `dev/snapshot/store.json`. The controls under the preview
-press Home, cover the launcher the way an app does, change the app list, switch the
-weather source, and fake the Nest and Pi-hole (heating, cooling, blocking off, not
-answering and so on). Arrows move, Enter is OK, and Backspace or Esc is Back.
+The preview shows the launcher at TV size with Glasshouse's own `home-kit.js`: 0.178's
+(kit API 4) unless you choose 0.175's, or the TV's own once `dev/snapshot.py` has copied it
+(`--kit` sets which it starts with). The kits are fetched from Glasshouse's GitHub releases
+once and checked against a SHA-256 sum. Opening a tile only logs it. Settings save to
+`dev/snapshot/store.json`. Arrows move, Enter is OK, and Backspace or Esc is Back.
+
+The controls under the preview:
+- **Remote:** Home, and a turn of the Magic Remote's wheel with the pointer hidden, which
+  only Glasshouse 0.178 and later pass on (your mouse's wheel over the TV is a turn with
+  the pointer showing). Glasshouse's wheel setting, left and right or up and down.
+- **TV:** cover the launcher the way an app does, change the app list, fill the System row,
+  and have Glasshouse close the launcher behind an app, after 2 minutes as webOS 2 to 6 do
+  or after 10 seconds to try it quickly; Home then starts it cold, from what it saved. Next
+  to these, what the launcher itself has been told: Glasshouse tells it at each heartbeat,
+  every 5 seconds, so it can lag behind.
+- **Devices:** switch an input's device on or off.
+- **Weather:** Open-Meteo, Glasshouse's reading for a place in °F or in °C (its kit passes
+  no unit), or none; and fake the Nest and Pi-hole (heating, cooling, blocking off, not
+  answering and so on).
+- **Page:** the page at 1920×1080, at 3840×2160, or at 1920×1080 drawn at 2x as on 4K TVs;
+  which Glasshouse kit; the launcher's event log (`bespokeLog()`); reload; and the saved
+  settings back to the TV's.
 
 If `launcher/config.js` has your helper's address, the preview asks your real helper for
 the Nest and Pi-hole numbers.
