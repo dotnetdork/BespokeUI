@@ -25,7 +25,8 @@ window.BESPOKE = {
   // steamdeck, laptop, cable, bluray, soundbar. Example: { 1: 'ps5', 2: 'firetv' }
   start: {},
 
-  // Theme packs of your own: their folder names in themes/, besides the four that come
-  // with it (docs/USING.md). Example: ['family', 'holidays']
+  // Theme packs of your own: their folder names in themes/, besides the ones that come
+  // with it (docs/USING.md). Example: ['family', 'holidays']. 'superheroes' here replaces
+  // the Superheroes that comes with it, which has no pictures.
   packs: []
 };

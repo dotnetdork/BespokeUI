@@ -97,7 +97,9 @@ module.exports = async (base, { scenario, ok }) => {
     st.failCat = true;
     for (let i = 0; i < 3; i++) { await home(); await later(1200); }
     const before = st.seen.catalogue;
-    await later(10000);
+    // A second at a time, so each reply (which comes in real time) is back before the faked
+    // clock moves on: in one 10 s jump, how many fit depended on how busy the page was.
+    for (let i = 0; i < 10; i++) await later(1000);
     const n = st.seen.catalogue - before;
     ok(n >= 4 && n <= 6, 'about one request every 2 s over 10 s (' + n + ')');
     st.failCat = false;

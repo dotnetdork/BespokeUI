@@ -4,6 +4,8 @@
 // for superheroes' intro, measured in Chromium). So the intro's bytes are fetched once and
 // kept, and each time it plays they're decoded again from a copy. Going away during the
 // intro means it starts over with its intro on the way back, so each trip plays it again.
+// A short trip (#17: covered flipping while an app is open) doesn't stop the music: it dips
+// and comes back up where it was, with nothing started again.
 // Glasshouse's storage and the theme pack are faked; the music files are the real ones.
 
 const START = new Date('2026-12-17T12:00:00').getTime();
@@ -56,13 +58,21 @@ module.exports = async (base, { scenario, ok }) => {
     await later(3500);
     await until(1);
     ok(await intros() === 1, 'the intro plays at the start (' + await intros() + ')');
+    // Each trip is longer than the 12 s the music is held for while away.
     for (let trip = 1; trip <= 3; trip++) {
-      await hide(true); await later(2000);
+      await hide(true); await later(15000);
       await hide(false); await later(3500);
       await until(1 + trip);
     }
     ok(await intros() === 4, 'and again on each of 3 trips back (' + await intros() + ' in all)');
     ok(seen.intro === 1, 'its file fetched only once (' + seen.intro + ')');
     ok(seen.loop === 1, 'the loop fetched only once (' + seen.loop + ')');
+    // A short trip: away 2 s, then back.
+    const plays = await page.evaluate(() => window.__played.length);
+    await hide(true); await later(2000);
+    await hide(false); await later(3500);
+    await page.waitForTimeout(1500);
+    const after = await page.evaluate(() => window.__played.length);
+    ok(after === plays, 'a 2 s trip away starts nothing again: the music carries on (' + (after - plays) + ' started)');
   });
 };

@@ -366,7 +366,11 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
 <script src="themes/nature/theme.js"></script>
 <script src="themes/space/theme.js"></script>
 <script>
-// Packs of your own, named in config.js (packs), load after the four that come with it.
+// Superheroes, the pack it starts on, comes with its music and clicks but no pictures: the
+// ones it was made with aren't ours to share (#52), so its background is plain until you add
+// your own. A Superheroes pack of your own (packs: ['superheroes']) takes its place.
+(window.THEMES = window.THEMES || []).push({ id: 'superheroes', name: 'Superheroes', change: 'punch', pictures: [], builtIn: true });
+// Packs of your own, named in config.js (packs), load after the ones that come with it.
 (function () {
   var own = (window.BESPOKE && window.BESPOKE.packs) || [], i;
   for (i = 0; i < own.length; i++) {
@@ -435,11 +439,25 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   // Apps whose id starts like these go in System; every other app goes in Apps.
   var SYSTEM = /^(com\.webos\.|com\.lge\.|com\.palm\.)/;
   // Background theme packs, each a folder in themes/ with its pictures and a theme.js
-  // (loaded above this one: the four that come with it, A to Z, then config.js's own packs).
+  // (loaded above this one: the ones that come with it, A to Z, then config.js's own packs).
   // A pack with no pictures yet leaves the background plain. DEFAULT_THEME is the one used
-  // until another is picked, or the first pack when it isn't installed (it's a pack of your
-  // own, kept out of git).
-  var THEMES = window.THEMES || [], DEFAULT_THEME = 'superheroes';
+  // until another is picked. A pack of your own with the id of one that comes with it
+  // replaces it, in its place in the list; what yours leaves out (its name, its change, a
+  // list of pictures) comes from the one it replaces.
+  var THEMES = (function (all) {
+    var out = [], at = {}, i, k, t, was;
+    for (i = 0; i < all.length; i++) {
+      t = all[i];
+      if (!t || typeof t.id !== 'string') continue;
+      if (!at.hasOwnProperty(t.id)) { at[t.id] = out.length; out.push(t); continue; }
+      was = out[at[t.id]];
+      if (!was.builtIn) continue;
+      for (k in was) if (was.hasOwnProperty(k) && k !== 'builtIn' && !t.hasOwnProperty(k)) t[k] = was[k];
+      if (!(t.pictures instanceof Array)) t.pictures = [];
+      out[at[t.id]] = t;
+    }
+    return out;
+  })(window.THEMES || []), DEFAULT_THEME = 'superheroes';
   // Minutes between pictures for each Rotation that changes on a timer.
   var BG_EVERY = { five: 5, ten: 10 };
   // Drawn logos, each a path with the box its shape fills: brands from Simple Icons (CC0),
@@ -890,14 +908,24 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   }
   // A port's setting as Inputs lists it: Auto, or the device picked for it.
   function portNote(p) { return prefs.ports.hasOwnProperty(p) ? deviceName(portDevice(p)) : 'Auto'; }
-  // The device Automatic picks for a port: from its name on the TV, else the one first set up there.
+  // The device Automatic picks for a port: from its name on the TV, else the one its name last
+  // pointed to while the page has been up (a device's name over HDMI-CEC comes and goes: the
+  // Fire TV's port is "Fire TV Stick" at times and plain "HDMI4" at others, #24), else the one
+  // first set up there. A port with nothing plugged in forgets it (loaded), so a device
+  // swapped in with no name of its own isn't shown as the old one.
+  var seenOn = {};
   function autoDevice(p) {
-    var name = hdmiNames[p] || '';
+    var g = guessDevice(hdmiNames[p] || '', p);
+    if (g) seenOn[p] = g;
+    return g || seenOn[p] || START[p] || 'empty';
+  }
+  // The device a name (from HDMI-CEC) points to, or ''. p: its port, if any.
+  function guessDevice(name, p) {
     for (var i = 0; i < GUESS.length; i++) if (GUESS[i][0].test(name)) {
       // A Switch 2 may give its name as plain (Nintendo) Switch: on the Switch 2's own port, it's that.
-      return /^\s*(nintendo ?)?switch\s*$/i.test(name) && START[p] === 'switch2' ? 'switch2' : GUESS[i][1];
+      return /^\s*(nintendo ?)?switch\s*$/i.test(name) && p && START[p] === 'switch2' ? 'switch2' : GUESS[i][1];
     }
-    return START[p] || 'empty';
+    return '';
   }
   // A port's device id, or 'empty'.
   function portDevice(p) { return prefs.ports.hasOwnProperty(p) ? prefs.ports[p] : autoDevice(p); }
@@ -907,11 +935,14 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     // Glasshouse 0.176+ adds the device after a colon when one is named (hdmi2:playstation-4).
     var m = /^([a-z]+)(\d*)(:.*)?$/.exec(inp.id || '');
     if (!m || m[1] === 'allinputs') return null;
-    var kinds = { hdmi: 'HDMI', av: 'AV', comp: 'COMP', component: 'COMP', usb: 'USB' };
+    var kinds = { hdmi: 'HDMI', av: 'AV', comp: 'COMP', component: 'COMP', usb: 'USB', screenshare: 'SHARE' };
     if (inp.tuner || m[1] === 'tv' || m[1] === 'atv' || m[1] === 'dtv') return ['LIVE', 'TV', 'Live TV'];
-    var kind = kinds[m[1]] || m[1].toUpperCase(), num = String(inp.port || m[2] || '');
-    var full = { HDMI: 'HDMI', AV: 'AV', COMP: 'Component', USB: 'USB' }[kind] || kind;
-    return [kind, num || '\u2022', full + (num ? ' ' + num : '')];
+    var kind = kinds[m[1]] || m[1].toUpperCase().slice(0, 6), num = String(inp.port || m[2] || '');
+    // A kind it doesn't know (a media server, say) goes by the TV's own name for it, as it
+    // is; the others by kind, with their number.
+    var known = { HDMI: 'HDMI', AV: 'AV', COMP: 'Component', USB: 'USB' }[kind], named = !known && inp.title;
+    var full = known || (named ? String(inp.title) : kind);
+    return [kind, num || '\u2022', full + (num && !named ? ' ' + num : '')];
   }
 
   function appTile(app) {
@@ -1078,8 +1109,28 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     prefs.uses[t.key] = (prefs.uses[t.key] || 0) + 1;
     savePrefs(true);
     setTimeout(function () {
-      G.open(t.kind, t.id, function (err) { say(err ? 'Couldn’t open ' + t.title : ''); });
+      openAs(t.kind, t.id, t.key === 'input:' + t.hdmi ? t.hdmi : 0, function (err) { say(err ? 'Couldn’t open ' + t.title : ''); });
     }, 160);
+  }
+  // Opens it; for a port's tile (port: its number), when that fails because the port's id
+  // has changed since the rows were drawn (its device renamed itself over HDMI-CEC), the
+  // catalogue is asked again and the port opened by its id now, not relying on Glasshouse.
+  function openAs(kind, id, port, cb) {
+    G.open(kind, id, function (err) {
+      if (!err || !port || !G.catalogue) { cb(err); return; }
+      // The port's own input is the first listed for it, as when the rows were drawn; any
+      // after it are devices behind the port (a console behind a receiver), not the port.
+      G.catalogue(function (err2, c) {
+        var list = !err2 && c && c.inputs || [], i;
+        for (i = 0; i < list.length; i++) if (+list[i].port === port && /^hdmi/.test(list[i].id)) {
+          if (list[i].id === id) break;
+          log('event', 'open: HDMI ' + port + ' is listed as ' + list[i].id + ' now, not ' + id);
+          G.open(kind, list[i].id, cb);
+          return;
+        }
+        cb(err);
+      });
+    });
   }
 
   function addRow(name) {
@@ -1156,7 +1207,8 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     // The HDMI ports: those the TV lists, and any it doesn't that still have a device
     // (its tile then says it can't be found), or that the owner set, even to Empty, so
     // Settings keeps listing them. Each shows its device, or its number when it
-    // has none; they go in number order.
+    // has none; they go in number order. A port's tile is kept by its number, as its id
+    // changes with its device's HDMI-CEC name (hdmi4, then hdmi4:fire-tv-stick: #24).
     var hdmiAt = {}, p, dev, inp, what;
     hdmiPorts = []; hdmiNames = {}; otherInputs = [];
     for (j = 0; j < inputs.length; j++) {
@@ -1173,11 +1225,11 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
       else if (inp && !inp.hidden) add('Inputs', { kind: 'input', id: inp.id, title: 'HDMI ' + p, key: 'input:' + p, plain: true, hdmi: p },
         'HDMI|' + p, function () { return portTile('HDMI', String(p)); });
     }
-    // Every other input the TV has, unless the owner hid it: AV, then Component, then
-    // the rest, each in number order.
-    var KINDS = { AV: 1, COMP: 2 }, others = inputs.slice().sort(function (x, y) {
+    // Every other input the TV has, unless the owner hid it: more devices behind an HDMI
+    // port, then AV, then Component, then the rest, each in number order.
+    var extraKeys = {}, KINDS = { HDMI: 1, AV: 2, COMP: 3 }, others = inputs.slice().sort(function (x, y) {
       var a = portOf(x) || ['', ''], b = portOf(y) || ['', ''];
-      return ((KINDS[a[0]] || 3) - (KINDS[b[0]] || 3)) || ((+a[1] || 0) - (+b[1] || 0)) || (inputs.indexOf(x) - inputs.indexOf(y));
+      return ((KINDS[a[0]] || 4) - (KINDS[b[0]] || 4)) || ((+a[1] || 0) - (+b[1] || 0)) || (inputs.indexOf(x) - inputs.indexOf(y));
     });
     for (j = 0; j < others.length; j++) {
       inp = others[j]; what = portOf(inp);
@@ -1188,10 +1240,26 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
         otherInputs.push({ id: inp.id, key: 'input:' + inp.id, title: what[2] });
         hdmiNames[inp.id] = inp.title || '';
         dev = DEVICE[portDevice(inp.id)];
+      } else if (what[0] === 'HDMI') {
+        // A second device behind a port (HDMI-CEC lists a receiver and what's plugged into
+        // it, say): its own tile, with its logo when its name is known, else the port's look
+        // and the TV's name for it. The number keys go to the port's own tile, not these
+        // (hdmi 0). One whose device is known is kept by port and device, so its place and
+        // whether it's hidden stay when its name over HDMI-CEC changes. One the port's own
+        // tile already shows isn't shown twice.
+        dev = DEVICE[guessDevice(inp.title || '', +what[1])] || null;
+        if (dev && dev.id === portDevice(+what[1])) continue;
+        var extra = dev && !extraKeys['input:' + what[1] + ':' + dev.id] ? 'input:' + what[1] + ':' + dev.id : 'input:' + inp.id;
+        extraKeys[extra] = true;
+        if (dev) { add('Inputs', { kind: 'input', id: inp.id, title: dev.name, key: extra, port: what[2], hdmi: 0 }, 'in|' + dev.id, function () { return inputTile(dev); }); continue; }
+        var named = inp.title && !/^\s*hdmi\s*\d*\s*$/i.test(inp.title) ? String(inp.title) : what[2];
+        add('Inputs', { kind: 'input', id: inp.id, title: named, key: extra, plain: true, hdmi: 0, port: what[2] },
+          what.join('|') + '|' + named, function () { return portTile(what[0], what[1]); });
+        continue;
       }
       if (dev) add('Inputs', { kind: 'input', id: inp.id, title: dev.name, key: 'input:' + inp.id, port: what[2] }, 'in|' + dev.id, function () { return inputTile(dev); });
       else add('Inputs', { kind: 'input', id: inp.id, title: what[2], key: 'input:' + inp.id, plain: true,
-        hdmi: what[0] === 'HDMI' ? +what[1] : 0, port: other ? what[2] : '' }, what.join('|'), function () { return portTile(what[0], what[1]); });
+        hdmi: 0, port: other ? what[2] : '' }, what.join('|'), function () { return portTile(what[0], what[1]); });
     }
     // Apps hidden on the dashboard are left out; those in More apps come after the rest of their row.
     for (var pass = 0; pass < 2; pass++) {
@@ -1317,6 +1385,10 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     if (loadAgain) { loadAgain = false; load(); return; }
     if (err) { log('error', 'catalogue: ' + errText(err)); if (!rows.length) draw(null); loadRetry = setTimeout(load, 2000); return; }
     catObj = cat;
+    // Here, not in draw, as whether a port is in use doesn't redraw the rows (shape); one
+    // forgotten does, as its tile may change.
+    for (var i = 0, n; cat && cat.inputs && i < cat.inputs.length; i++)
+      if (cat.inputs[i].unused && (n = +cat.inputs[i].port) && seenOn[n]) { delete seenOn[n]; lastCat = ''; }
     var sig = shape(cat);
     if (sig === lastCat && rows.length) return;
     lastCat = sig;
@@ -2859,8 +2931,9 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
       if (!snd.style.files) musicTo(musicLevel(), rise || MUSIC_RISE, 'rise');
     }, delay * 1000);
   }
-  // Fades the music out over secs and stops making it.
-  function musicStop(secs) {
+  // Fades the music out over secs and stops making it, hold ms after it's silent (going
+  // away: AWAY_HOLD). Back before then, musicStart carries it on from where it is.
+  function musicStop(secs, hold) {
     clearTimeout(snd.startTimer);
     if (!snd.playing || snd.stopTimer) return;
     musicTo(0, secs);
@@ -2870,7 +2943,7 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
       dropChain();
       if (!prefs.music) dropMusic();
       log('event', 'music: stopped');
-    }, secs * 1000 + 200);
+    }, secs * 1000 + 200 + (hold || 0));
   }
   // A setting changed: the music follows at once (its loudness, on or off, or a new theme).
   function soundChanged(newTheme) {
@@ -3001,7 +3074,7 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
         if (rows[i].tiles[j].hdmi === n) { stepped(); choose(i, j); return; }
       }
       var inp = !rowOn('Inputs') && G && hdmiInput(n);
-      if (inp) { G.open('input', inp.id, function (err) { if (err) say('Couldn’t switch to HDMI ' + n); }); return; }
+      if (inp) { openAs('input', inp.id, n, function (err) { if (err) say('Couldn’t switch to HDMI ' + n); }); return; }
       if (row && zone === 'gear') { zone = 'rows'; }
       say('No HDMI ' + n);
     }
@@ -3114,13 +3187,17 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   // Covered or hidden, the page stops its timers, drift, idle timer and music, and saves the
   // settings. Back in front, all of it starts again together. Called on both signals; it
   // acts only when away() changes.
-  var wasAway = false;
+  // Covered or hidden for a few seconds and back (#17: Glasshouse's covered can flip while
+  // an app is still open behind), the music dips and comes back up where it was instead of
+  // stopping and starting over: it fades out at once but is only stopped once it has been
+  // away for AWAY_HOLD, a little over two heartbeats. Meanwhile it plays on silently.
+  var wasAway = false, AWAY_HOLD = 12000;
   function awayChanged() {
     var now = away();
     bgMotion();
     if (now === wasAway) return;
     wasAway = now;
-    if (now) { leftAt = new Date().getTime(); keepPlace(); halt(); musicStop(document.hidden ? .5 : 1.5); leaveSettings(); flushPrefs(); saveNote(); saveErrors(); clearTimeout(idleTimer); }
+    if (now) { leftAt = new Date().getTime(); keepPlace(); halt(); musicStop(document.hidden ? .5 : 1.5, AWAY_HOLD); leaveSettings(); flushPrefs(); saveNote(); saveErrors(); clearTimeout(idleTimer); }
     else { leftAt = 0; shown = true; start(); load(); wake(); musicStart(prefs.musicWait); }
   }
 
