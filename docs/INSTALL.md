@@ -29,8 +29,12 @@ switched on, on the Apps tab. Then choose BespokeUI under Home, Launchers, and p
 the remote.
 
 This way it starts with Glasshouse's weather, plain backgrounds and no Nest or Pi-hole
-widgets. For your own pictures, settings and widgets, build it yourself instead (steps 3
-to 5).
+widgets. With Glasshouse 0.180 or later you can change that on the dashboard: under Home,
+Home customisation, Launcher settings, set your weather location (latitude and longitude,
+such as `40.7128, -74.006`), Fahrenheit or Celsius, and the Pi helper's addresses
+([HELPER.md](HELPER.md)). The launcher picks them up within a few seconds on Glasshouse
+0.182 or later, or the next time it starts. Anything on the TV can read these settings, so
+put no passwords there. For your own pictures, build it yourself instead (steps 3 to 5).
 
 ## 3. Get BespokeUI and add your settings
 
@@ -41,8 +45,9 @@ git clone https://github.com/dotnetdork/BespokeUI.git
 cd BespokeUI
 ```
 
-Your own settings live in `launcher/config.js`, which git leaves out so they stay private.
-Make it from the example:
+Your own settings can also live in `launcher/config.js`, which git leaves out so they stay
+private. What you set there wins over the dashboard's settings; what you leave `null` is left
+to them. Make it from the example:
 
 ```sh
 cp launcher/config.example.js launcher/config.js
@@ -56,7 +61,8 @@ Then open it and fill in what you want:
   instead. Setting `plainHttp` to `true` lets them ask over plain HTTP, but that sends your
   coordinates unencrypted.
 - `indoor` and `pihole`: the Pi helper's addresses, if you set it up
-  ([HELPER.md](HELPER.md)). Leave them `null` and those widgets stay hidden.
+  ([HELPER.md](HELPER.md)). Left `null` (and empty on the dashboard), those widgets stay
+  hidden.
 - `start`: which device is on which HDMI port, for ports whose names give no clue. You can
   also set this later on the TV, in Settings, Inputs.
 - `packs`: background packs of your own, if you make any

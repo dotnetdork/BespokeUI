@@ -6,7 +6,7 @@
     py dev/serve.py --kit 0.175     start with an older Glasshouse's kit (or tv: the TV's own)
 
 The launcher page gets Glasshouse's own home-kit.js first in its <head>, as on
-the TV (Glasshouse 0.178's unless --kit or the preview chooses another), and
+the TV (Glasshouse 0.183's unless --kit or the preview chooses another), and
 this server answers the requests home-kit.js makes (/api/home/...)
 from dev/snapshot/, which dev/snapshot.py copies from the TV. Nothing here
 talks to the TV: opening a tile only logs it. Without a snapshot it uses a
@@ -34,9 +34,11 @@ STORE = os.path.join(SNAP, 'store.json')          # the working copy the launche
 STORE_TV = os.path.join(SNAP, 'store.tv.json')    # as copied from the TV, for Reset
 KIT_TV = os.path.join(SNAP, 'home-kit.js')     # the TV's own, as dev/snapshot.py copies it
 # Glasshouse's home-kit.js from its releases (MIT licence, github.com/rorygallagher2024/glasshouse),
-# fetched once into dev/snapshot/kits/ and checked against these SHA-256 sums. 0.178 is the
-# latest kit (API 4, with onWheel); 0.175 is the one before it (API 3), for the older path.
+# fetched once into dev/snapshot/kits/ and checked against these SHA-256 sums. 0.183 is the
+# latest (kit API 6: onBeat, IPTV, launcher settings); 0.178 the first with onWheel (API 4);
+# 0.175 the one before it (API 3), for the older path.
 KITS = {
+    '0.183': ('v0.183.0', 'e96dca8b6116a3978f5714ab5dae37ee0a242e4aa295ee7067ff7fc4c71a1a12'),
     '0.178': ('v0.178.0', 'b5da33bc309bb98083ff56311775a0fa160aeb62d333a783a84276508a10bda0'),
     '0.175': ('v0.175.0', '6958329ce192c1a3dfdaf0968d396bb1a44fa63a31be8a0a4117c180d2b8d40d'),
 }
@@ -100,9 +102,10 @@ STATE = {
     'pihole': 'live',       # live (the real helper on the Pi) | on | off (blocking turned off) | none (not answering)
     'opened': [],           # what the launcher asked to open, newest last
     'fullSystem': False,    # add MORE_SYSTEM to the app list
-    'kit': '0.178',         # which home-kit.js: a key of KITS, or 'tv' for dev/snapshot's (set by --kit)
+    'kit': '0.183',         # which home-kit.js: a key of KITS, or 'tv' for dev/snapshot's (set by --kit)
     'wheelDirection': 'horizontal',  # the dashboard's Magic Remote wheel: horizontal | vertical
     'close': 'off',         # Glasshouse closing the page while covered: off | 120 (2 minutes) | 10 (seconds)
+    'settingsAt': 0,        # raised by a dashboard save (/dev/state settings), which kit 5's storage.onChange sees
 }
 
 
@@ -143,6 +146,53 @@ def catalogue():
 def store_values():
     with STORE_LOCK:
         return _store_values()
+
+
+# launcher.json's settings: { key: default }, filled in as Glasshouse does (settingfields.js).
+def setting_specs():
+    m = read_json(os.path.join(LAUNCHER, 'launcher.json'), {})
+    return {s['key']: s for s in ((m.get('settings') or []) if isinstance(m, dict) else [])
+            if isinstance(s, dict) and isinstance(s.get('key'), str)}
+
+
+# Whether the dashboard would take v for this setting: of its type, one of a select's
+# options, within a text's length or a number's range.
+def setting_ok(s, v):
+    kind = s.get('type')
+    if kind == 'toggle':
+        return isinstance(v, bool)
+    if kind == 'select':
+        return any(isinstance(o, dict) and o.get('value') == v for o in s.get('options') or []) and isinstance(v, str)
+    if kind == 'text':
+        return isinstance(v, str) and len(v) <= (s.get('maxLength') or 200)
+    if kind == 'number':
+        return (type(v) in (int, float) and (not isinstance(s.get('min'), (int, float)) or v >= s['min'])
+                and (not isinstance(s.get('max'), (int, float)) or v <= s['max']))
+    return False
+
+
+def setting_defaults():
+    out = {}
+    for s in setting_specs().values():
+        kind, d = s.get('type'), s.get('default')
+        if kind == 'toggle':
+            out[s['key']] = d is True
+        elif kind == 'select':
+            vals = [o.get('value') for o in s.get('options') or [] if isinstance(o, dict)]
+            out[s['key']] = d if d in vals else (vals[0] if vals else '')
+        elif kind == 'number':
+            out[s['key']] = d if isinstance(d, (int, float)) else (s.get('min') or 0)
+        elif kind == 'text':
+            out[s['key']] = d if isinstance(d, str) else ''
+    return out
+
+
+# What a launcher reads from the store: a setting the owner hasn't changed reads as its default.
+def store_with_defaults():
+    values = store_values()
+    for k, d in setting_defaults().items():
+        values.setdefault(k, d)
+    return values
 
 
 def _store_values():
@@ -408,7 +458,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(404, {'ok': False, 'error': 'no icon'})
             return self.file(os.path.join(SNAP, 'icons'), name)
         if p == '/api/home/store':
-            return self.send(200, {'ok': True, 'launcher': 'own', 'values': store_values()})
+            return self.send(200, {'ok': True, 'launcher': 'own', 'values': store_with_defaults()})
         if p == '/api/home/weather':
             with LOCK:
                 mode = STATE['weather']
@@ -433,7 +483,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, {'ok': True, 'launcher': 'own', 'build': 'dev', 'covered': STATE['covered'],
                                        'saver': False, 'standalone': STATE['close'] != 'off', 'enabled': True,
                                        'wheelDirection': STATE['wheelDirection'],
-                                       'layoutVersion': STATE['layoutVersion']})
+                                       'layoutVersion': STATE['layoutVersion'],
+                                       'launcherSettings': 'own-%d' % STATE['settingsAt']})
         if p == '/api/home/open':
             kind, ident = b.get('kind'), b.get('id')
             what = {'app': 'app', 'dev': 'input', 'ch': 'channel', 'lg': "LG's Home"}.get(kind, kind)
@@ -483,6 +534,23 @@ class Handler(BaseHTTPRequestHandler):
                     STATE['close'] = b['close']
                 if b.get('clearLog'):
                     STATE['opened'] = []
+            # A dashboard save: { key: value } for launcher.json's settings, null putting one
+            # back to its default. Unlike the launcher's own writes, Glasshouse marks it on the
+            # heartbeat, so the page reads them again.
+            if isinstance(b.get('settings'), dict):
+                known = setting_specs()
+                with STORE_LOCK:
+                    values = store_values()
+                    for k, v in b['settings'].items():
+                        if k not in known:
+                            continue
+                        if v is None:
+                            values.pop(k, None)
+                        elif setting_ok(known[k], v):
+                            values[k] = v
+                    write_json(STORE, values)
+                with LOCK:
+                    STATE['settingsAt'] += 1
             if b.get('resetStore'):
                 with STORE_LOCK:
                     write_json(STORE, read_json(STORE_TV, {}))
@@ -493,7 +561,7 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--port', type=int, default=8765)
-    ap.add_argument('--kit', choices=sorted(KITS) + ['tv'], default='0.178',
+    ap.add_argument('--kit', choices=sorted(KITS) + ['tv'], default='0.183',
                     help="which Glasshouse home-kit.js to start with (tv: dev/snapshot's, from the TV)")
     args = ap.parse_args()
     if args.kit == 'tv' and not tv_kit():

@@ -64,7 +64,7 @@ module.exports = async (base, { scenario, ok }) => {
 
   await run('Key events go to the log and the console, as plain text', { values: quiet }, async ({ st, later, having, hide, home, consoled }) => {
     ok((await having('start: BespokeUI v')).length === 1, 'the start is logged: ' + (await having('start: BespokeUI v'))[0]);
-    ok((await having('Glasshouse kit 3')).length === 1, 'with the kit version');
+    ok(/Glasshouse kit \d+,/.test((await having('start: BespokeUI v'))[0]), 'with the kit version');
     await home();
     await later(500);
     ok((await having(' Home')).length === 1, 'Home is logged');

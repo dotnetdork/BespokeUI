@@ -36,9 +36,9 @@ at `http://localhost:8765/` (or `127.0.0.1`) in a current browser. Requests from
 site's page, from another port, or from a browser too old to say where a request came from
 are refused with a 403.
 
-The preview shows the launcher at TV size with Glasshouse's own `home-kit.js`: 0.178's
-(kit API 4) unless you choose 0.175's, or the TV's own once `dev/snapshot.py` has copied it
-(`--kit` sets which it starts with). The kits are fetched from Glasshouse's GitHub releases
+The preview shows the launcher at TV size with Glasshouse's own `home-kit.js`: 0.183's
+(kit API 6) unless you choose 0.178's (API 4) or 0.175's (API 3), or the TV's own once
+`dev/snapshot.py` has copied it (`--kit` sets which it starts with). The kits are fetched from Glasshouse's GitHub releases
 once and checked against a SHA-256 sum. Opening a tile only logs it. Settings save to
 `dev/snapshot/store.json`. Arrows move, Enter is OK, and Backspace or Esc is Back.
 
@@ -53,8 +53,10 @@ The controls under the preview:
   every 5 seconds, so it can lag behind.
 - **Devices:** switch an input's device on or off.
 - **Weather:** Open-Meteo, Glasshouse's reading for a place in °F or in °C (its kit passes
-  no unit), or none; and fake the Nest and Pi-hole (heating, cooling, blocking off, not
-  answering and so on).
+  no unit), or none; fake the Nest and Pi-hole (heating, cooling, blocking off, not
+  answering and so on); and save a weather place on the stand-in for Glasshouse's
+  dashboard (Launcher settings, from `launcher/launcher.json`). A place in your
+  `launcher/config.js` wins over it, as on the TV; the event log says which was used.
 - **Page:** the page at 1920×1080, at 3840×2160, or at 1920×1080 drawn at 2x as on 4K TVs;
   which Glasshouse kit; the launcher's event log (`bespokeLog()`); reload; and the saved
   settings back to the TV's.
@@ -68,6 +70,7 @@ the Nest and Pi-hole numbers.
 launcher/                the launcher; this folder is what gets zipped and uploaded
   index.html             all the code and styles, in one file
   config.example.js      the settings template; copy it to config.js (git ignores that)
+  launcher.json          the settings Glasshouse's dashboard offers (0.180 and later)
   themes/<pack>/         background packs: theme.js plus 1920x1080 JPEGs
   fonts/  logos/         fonts and device logos, with their licenses
 scripts/

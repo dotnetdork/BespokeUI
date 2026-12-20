@@ -417,23 +417,21 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     [/blu.?ray|dvd/i, 'bluray'], [/sound ?bar|receiver|\bavr\b|denon|yamaha|onkyo|marantz|sonos|(^|[^a-z])bose/i, 'soundbar'],
     [/(^|[^a-z])cable|satellite|set.?top|decoder|directv|(^|[^a-z])dish(?!washer)|xfinity|spectrum|tivo/i, 'cable']
   ];
-  // Your own settings come from config.js (a copy of config.example.js, kept out of git).
-  // Without one: no weather location (Glasshouse's weather instead), no Nest or Pi-hole.
+  // Your own settings come from Glasshouse's dashboard (launcher.json; useSettings below)
+  // and from config.js (a copy of config.example.js, kept out of git), which wins.
+  // Without either: no weather location (Glasshouse's weather instead), no Nest or Pi-hole.
   var CONFIG = window.BESPOKE || {};
   // What Automatic falls back on when a port's name gives no clue: { port: device id }.
   var START = CONFIG.start || {};
-  // Where the weather is for. Open-Meteo is asked at most every 30 minutes.
-  var PLACE = CONFIG.place || {};
-  if (PLACE.fahrenheit !== false) PLACE.fahrenheit = true;
-  // Plain HTTP to Open-Meteo, for TVs whose HTTPS can't reach it: off unless set to true.
-  PLACE.plainHttp = PLACE.plainHttp === true;
-  var HAS_PLACE = typeof PLACE.lat === 'number' && typeof PLACE.lon === 'number';
+  // Where the weather is for, its unit, and whether plain HTTP may be used to Open-Meteo for
+  // TVs whose HTTPS can't reach it. Open-Meteo is asked at most every 30 minutes.
+  var PLACE = { lat: null, lon: null, fahrenheit: true, plainHttp: false }, HAS_PLACE = false;
   // The indoor temperature: a small helper on the home network reads it from the Nest
   // and answers here (docs/HELPER.md). Asked every 30 seconds. null leaves the corner empty.
-  var INDOOR = CONFIG.indoor || null;
+  var INDOOR = null;
   // Pi-hole's numbers for today, passed on by the same helper (Pi-hole itself answers
   // only on its own box, and only with a password). null leaves it out.
-  var PIHOLE = CONFIG.pihole || null;
+  var PIHOLE = null;
   // Apps whose id starts like these go in System; every other app goes in Apps.
   var SYSTEM = /^(com\.webos\.|com\.lge\.|com\.palm\.)/;
   // Background theme packs, each a folder in themes/ with its pictures and a theme.js
@@ -1339,7 +1337,7 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     61: 'Light rain', 63: 'Rain', 65: 'Heavy rain', 66: 'Freezing rain', 67: 'Freezing rain',
     71: 'Light snow', 73: 'Snow', 75: 'Heavy snow', 77: 'Snow grains', 80: 'Showers', 81: 'Showers', 82: 'Heavy showers',
     85: 'Snow showers', 86: 'Heavy snow showers', 95: 'Thunderstorms', 96: 'Thunderstorms, hail', 99: 'Thunderstorms, hail' };
-  var meteo = null, meteoAt = 0, meteoFailedAt = 0, meteoBusy = false;
+  var meteo = null, meteoAt = 0, meteoFailedAt = 0, meteoBusy = false, meteoAsk = 0;
   var METEO_FRESH = 30 * 60000, METEO_RETRY = 10 * 60000, METEO_OLD = 2 * 3600000;
   // For WAKE_MS after a cold start or coming back (start), a failed weather, Nest or Pi-hole
   // request is tried again on the next 15-second round instead of minutes later: just after
@@ -1527,6 +1525,7 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   // place.plainHttp on, plain HTTP next: that sends the latitude and longitude (your home)
   // unencrypted. With it off, Glasshouse's own weather stands in.
   function fetchMeteo(done, plain) {
+    var asked = meteoFor();
     var url = (plain ? 'http' : 'https') + '://api.open-meteo.com/v1/forecast?latitude=' + PLACE.lat + '&longitude=' + PLACE.lon +
       '&current=temperature_2m,weather_code,is_day' +
       '&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=1&timezone=auto' +
@@ -1537,6 +1536,8 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     x.onload = function () {
       var d = null;
       try { d = JSON.parse(x.responseText); } catch (e) {}
+      // The place or unit changed on the dashboard meanwhile: this reading is for the old one.
+      if (asked !== meteoFor()) { done(); return; }
       if (x.status === 200 && d && d.current && typeof d.current.temperature_2m === 'number') { meteo = d; meteoAt = new Date().getTime(); meteoFailedAt = 0; }
       else {
         log('error', 'weather: Open-Meteo ' + (x.status !== 200 ? 'answered ' + x.status : 'sent no usable reading'));
@@ -1545,6 +1546,7 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
       done();
     };
     function missed(how) {
+      if (asked !== meteoFor()) { done(); return; }
       var fallBack = !plain && PLACE.plainHttp;
       log('error', 'weather: Open-Meteo ' + how + (plain ? ' over plain HTTP' : ' over HTTPS') + (fallBack ? ', trying plain HTTP' : ''));
       if (fallBack) return fetchMeteo(done, true);
@@ -1580,9 +1582,10 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     if (meteo && now - meteoAt < METEO_FRESH) { fromMeteo(meteo); return; }
     if (meteoBusy) return;
     if (meteoFailedAt && now - meteoFailedAt < (waking() ? WAKE_RETRY : METEO_RETRY)) { meteoOrGlasshouse(); return; }
+    var mine = ++meteoAsk;
     meteoBusy = true;
     meteoOrGlasshouse();
-    fetchMeteo(function () { meteoBusy = false; meteoOrGlasshouse(); });
+    fetchMeteo(function () { if (mine === meteoAsk) { meteoBusy = false; meteoOrGlasshouse(); } });
   }
   function meteoOrGlasshouse() {
     if (meteo && new Date().getTime() - meteoAt < METEO_OLD) fromMeteo(meteo); else fromGlasshouse();
@@ -1599,23 +1602,25 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   // name: what the log calls it. A feed logs when it stops answering and when it answers
   // again, not each miss: two feeds missing every 30 seconds would fill the log.
   function feed(name, url, good, show) {
-    var f = { data: null, got: 0, at: 0, wait: 0, failing: false };
+    var f = { url: url, data: null, got: 0, at: 0, wait: 0, failing: false };
     // Seconds since the device last confirmed these numbers.
     f.age = function () { return (f.data.age || 0) + (new Date().getTime() - f.got) / 1000; };
     f.ask = function (off) {
       var now = new Date().getTime();
       // A second of slack: the 15-second redraw that asks can land a hair early.
-      if (!url || off || now - f.at < f.wait - 1000) return;
+      if (!f.url || off || now - f.at < f.wait - 1000) return;
       f.at = now;
       var x = new XMLHttpRequest();
       function miss(how) {
         if (!f.failing) { f.failing = true; log('error', name + ': ' + how); }
         f.wait = waking() ? WAKE_RETRY : FEED_RETRY; show();
       }
-      x.open('GET', url, true);
+      var from = f.url;
+      x.open('GET', from, true);
       x.timeout = 8000;
       x.onload = function () {
         var d = null;
+        if (from !== f.url) return;
         try { d = JSON.parse(x.responseText); } catch (e) {}
         if (x.status !== 200) { miss('the helper answered ' + x.status); return; }
         if (!d || !good(d)) { miss('the helper sent no usable reading'); return; }
@@ -1624,20 +1629,26 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
         f.data = d; f.got = new Date().getTime(); f.wait = FEED_EVERY;
         show();
       };
-      x.onerror = function () { miss("the helper didn't answer"); };
-      x.ontimeout = function () { miss("the helper didn't answer within 8 s"); };
+      x.onerror = function () { if (from === f.url) miss("the helper didn't answer"); };
+      x.ontimeout = function () { if (from === f.url) miss("the helper didn't answer within 8 s"); };
       x.send();
     };
     // A reading saved before the page last closed (saveNote), taken if there's none yet and
     // it would still show: it ages from when it really came, so it dims like any other.
     // The feed still asks at once.
     f.keep = function (s) {
-      if (f.data || !s || !s.data || typeof s.data !== 'object' || !(s.got > 0) || s.got > new Date().getTime() || !good(s.data)) return;
+      if (f.data || !f.url || !s || !s.data || typeof s.data !== 'object' || !(s.got > 0) || s.got > new Date().getTime() || !good(s.data)) return;
       f.data = s.data; f.got = s.got;
       if (f.age() > FEED_GONE) { f.data = null; f.got = 0; }
     };
     // 'none' (never answered), 'gone' (no answer for 30 minutes), 'stale' or 'live'.
     f.state = function () { if (!f.data) return 'none'; var a = f.age(); return a > FEED_GONE ? 'gone' : a > FEED_STALE ? 'stale' : 'live'; };
+    // A new address (or none): what the old one said is dropped, and the next round asks.
+    f.point = function (u) {
+      if (u === f.url) return;
+      f.url = u; f.data = null; f.got = 0; f.at = 0; f.wait = 0; f.failing = false;
+      show();
+    };
     return f;
   }
   // Puts a widget's new reading in. While it is live, each part that changed (marked
@@ -1730,6 +1741,64 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   var lastPihole = '', PI_MAX = 4;
   var pi = feed('pi-hole', PIHOLE, function (d) { return num(d.total) && num(d.blocked); }, showPihole);
   function pihole() { pi.ask(prefs.piOff); }
+
+  // ---- Settings from Glasshouse's dashboard, with config.js over them ----
+  // launcher.json lists these for Home > Home customisation > Launcher settings (Glasshouse
+  // 0.180 and later), which keeps them in Glasshouse.storage under their keys and answers a
+  // setting the owner hasn't changed with its default. That way the ready-made zip needs no
+  // build of your own. A value config.js sets wins; null there leaves it to the dashboard.
+  function trimmed(v) { return typeof v === 'string' ? v.replace(/^\s+|\s+$/g, '') : ''; }
+  // A helper's address: http or https, with no spaces or quotes. Anything else is none.
+  function helperAt(v) { v = trimmed(v); return /^https?:\/\/[^\s"'<>\\]+$/.test(v) ? v : null; }
+  // 'lat, lon' in decimal degrees, as the dashboard takes them: [lat, lon], or null.
+  function latLon(v) {
+    var m = /^(-?\d{1,3}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)$/.exec(trimmed(v)), lat, lon;
+    if (!m) return null;
+    lat = +m[1]; lon = +m[2];
+    return lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180 ? [lat, lon] : null;
+  }
+  // s: the store's values (storage.all), or null for config.js alone until they are read.
+  // Logs where each came from after a read, never the values themselves (the place is your home).
+  function useSettings(s) {
+    var read = !!s;
+    s = s && typeof s === 'object' ? s : {};
+    var c = CONFIG.place || {}, was = meteoFor(), ll = latLon(s['weather.place']), from = {};
+    from.place = typeof c.lat === 'number' && typeof c.lon === 'number' ? 'config.js' : ll ? 'dashboard' : 'none';
+    if (from.place === 'config.js') ll = [c.lat, c.lon];
+    // The unit and plainHttp go with the place: config.js's win when it sets the place too.
+    // Without one, only a choice the old config.example.js didn't make wins (Celsius, plain
+    // HTTP on), so a config.js copied from it (fahrenheit: true, plainHttp: false) doesn't
+    // hide the dashboard's.
+    var mine = from.place === 'config.js';
+    PLACE = {
+      lat: ll ? ll[0] : null, lon: ll ? ll[1] : null,
+      fahrenheit: typeof c.fahrenheit === 'boolean' && (mine || !c.fahrenheit) ? c.fahrenheit : s['weather.unit'] !== 'c',
+      plainHttp: typeof c.plainHttp === 'boolean' && (mine || c.plainHttp) ? c.plainHttp : s['weather.plainHttp'] === true
+    };
+    HAS_PLACE = !!ll;
+    INDOOR = helperAt(CONFIG.indoor); from.nest = INDOOR ? 'config.js' : 'none';
+    if (!INDOOR && (INDOOR = helperAt(s['helper.indoor']))) from.nest = 'dashboard';
+    PIHOLE = helperAt(CONFIG.pihole); from.pihole = PIHOLE ? 'config.js' : 'none';
+    if (!PIHOLE && (PIHOLE = helperAt(s['helper.pihole']))) from.pihole = 'dashboard';
+    nest.point(INDOOR); pi.point(PIHOLE);
+    // A new place (or unit): what there is was for the old one, and a request still out for
+    // it no longer holds the next back (its reply is dropped when it comes).
+    if (meteoFor() !== was) { meteo = null; meteoAt = 0; meteoFailedAt = 0; meteoBusy = false; meteoAsk++; }
+    if (read) log('event', 'settings: place from ' + from.place + ', Nest from ' + from.nest + ', Pi-hole from ' + from.pihole);
+  }
+  // Reads the store for the dashboard's settings, then fn(). A failed read keeps what there is,
+  // and so does one answered after a later read was asked for (two saves in a row).
+  var settingsAsk = 0;
+  function readSettings(fn) {
+    if (!G || !G.storage || typeof G.storage.all !== 'function') { fn(); return; }
+    var mine = ++settingsAsk;
+    G.storage.all(function (err, all) {
+      if (err) log('error', 'storage: reading the launcher settings failed (' + errText(err) + ')');
+      else if (mine === settingsAsk) useSettings(all);
+      fn();
+    });
+  }
+  useSettings(null);
   function grouped(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
   // 4,074, then 60.4K, 360K, 1.2M. Rounded first, so 99,960 is 100K, not 100.0K.
   function compact(n) {
@@ -3193,14 +3262,22 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
       var was = JSON.stringify(prefs), now = was.replace(/"input:hdmi(\d+)"/g, '"input:$1"');
       if (now !== was) { var moved = JSON.parse(now); for (key in moved) if (moved.hasOwnProperty(key)) prefs[key] = moved[key]; }
     }
-    // The note from when the page last closed. A bad one is passed over, never stops the start.
-    G.storage.get('resume', function (err2, n) {
-      if (err2) log('error', 'storage: reading the note failed (' + errText(err2) + ')');
-      else try { useNote(n); } catch (e) { log('error', "start: the note couldn't be used (" + errText(e) + ')'); }
-      begin();
+    // The dashboard's settings, then the note from when the page last closed (its weather is
+    // used only for the same place). A bad note is passed over, never stops the start.
+    readSettings(function () {
+      G.storage.get('resume', function (err2, n) {
+        if (err2) log('error', 'storage: reading the note failed (' + errText(err2) + ')');
+        else try { useNote(n); } catch (e) { log('error', "start: the note couldn't be used (" + errText(e) + ')'); }
+        begin();
+      });
     });
   });
   else begin();
+  // A change saved on the dashboard (kit 5's storage.onChange): read again and ask at once,
+  // or at the next wake while covered.
+  if (G && G.storage && typeof G.storage.onChange === 'function') G.storage.onChange(function () {
+    readSettings(function () { if (!away()) { weather(); indoor(); pihole(); } });
+  });
   if (G) {
     // Some TVs send Home twice in a row: every press is answered, but the catalogue is
     // asked again only once a second.
