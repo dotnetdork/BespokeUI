@@ -70,8 +70,9 @@ Then open it and fill in what you want:
 
 ## 4. Add some backgrounds
 
-The theme packs in `launcher/themes/` start out empty, so the background is plain until you
-add pictures. [USING.md](USING.md#your-own-backgrounds) shows how. You can do this later too.
+The theme packs in `launcher/themes/` start out empty, so the background is plain until
+you add pictures. [USING.md](USING.md#your-own-backgrounds) shows how. You can do this
+later too. It starts on Superheroes, which comes with its music but not its pictures.
 
 ## 5. Put it on the TV
 

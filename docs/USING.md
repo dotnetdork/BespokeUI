@@ -6,10 +6,12 @@ The clock is at the top left and the weather at the top right: the temperature, 
 high and low, and the chance of rain when it's 20% or more.
 
 Below that are three rows, each scrolling on its own. **Inputs** has a tile for each HDMI
-port with a device on it, in that device's colors and logo, then the TV's other inputs. A
-device the TV can't find is marked Missing. **Apps** has everything that isn't LG's own,
-homebrew apps included. **System** has LG's apps. Which apps show, and their starting
-order, follow Glasshouse's dashboard (Home, then Rows and tiles).
+port with a device on it, in that device's colors and logo, then any more devices the TV
+sees behind a port (a receiver and what's plugged into it, say), then the TV's other
+inputs. LG's All inputs picker is left out. A device the TV can't find is marked Missing.
+**Apps** has everything that isn't LG's own, homebrew apps included. **System** has LG's
+apps. Which apps show, and their starting order, follow Glasshouse's dashboard (Home, then
+Rows and tiles).
 
 If the Pi helper is set up, the bottom corner shows your Nest thermostat and Pi-hole's
 numbers for today. The Nest's top line says what it's doing (Heating, Cooling or its mode)
@@ -72,6 +74,11 @@ Space come empty, ready to fill, so until you add pictures the background is pla
 pictures go in your own copy of the code: a BespokeUI zip downloaded ready-made has the
 packs empty too, so to add some, get the code and build your own
 ([INSTALL.md](INSTALL.md)).
+
+Superheroes, the pack BespokeUI starts on, comes with its music and clicks but no pictures:
+the ones it was made with aren't ours to share. To give it pictures, make it a pack of your
+own: a `launcher/themes/superheroes/` folder with a `theme.js` (id `superheroes`), and
+`'superheroes'` in `packs`. Yours then takes its place. That folder is kept out of git.
 
 1. Put your pictures in the pack's folder as 1920×1080 JPEGs, for example
    `launcher/themes/nature/lake.jpg`.
