@@ -5,7 +5,7 @@
 // Glasshouse's storage and the pack's theme.js are faked; the music files are the real ones.
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
-const OWN = "(window.THEMES = window.THEMES || []).push({ id: 'superheroes', name: 'Superheroes', change: 'punch', pictures: ['one'] });";
+const own = (pictures) => "(window.THEMES = window.THEMES || []).push({ id: 'superheroes', name: 'Superheroes', change: 'punch', pictures: " + JSON.stringify(pictures) + " });";
 
 module.exports = async (base, { scenario, ok }) => {
   function run(name, opts, body) {
@@ -20,7 +20,7 @@ module.exports = async (base, { scenario, ok }) => {
           await route.fulfill({ contentType: 'application/json', body: JSON.stringify(route.request().method() === 'GET' ? { ok: true, launcher: 'own', values: {} } : { ok: true }) });
           return true;
         }
-        if (u.pathname.endsWith('/themes/superheroes/theme.js')) { await route.fulfill({ contentType: 'application/javascript', body: OWN }); return true; }
+        if (u.pathname.endsWith('/themes/superheroes/theme.js')) { await route.fulfill({ contentType: 'application/javascript', body: own(opts.pictures || ['one']) }); return true; }
         if (/\/themes\/superheroes\/[a-z]+\.jpg$/.test(u.pathname)) { seen.pictures.push(u.pathname); await route.fulfill({ contentType: 'image/png', body: PNG }); return true; }
         if (u.pathname.endsWith('/music/superheroes/intro.wav')) seen.intro++;
         return false;
@@ -52,5 +52,18 @@ module.exports = async (base, { scenario, ok }) => {
     await later(1000);
     ok(seen.pictures.length > 0, 'its pictures are used: ' + seen.pictures.join(' '));
     ok(await pack() === 'Superheroes', 'Settings shows yours, not the empty one: ' + await pack());
+  });
+
+  // #32: once the next picture has faded in, the one before is let go, so the TV holds one
+  // decoded picture and not two (about 15 MB on a 1080p TV).
+  await run('After a picture change, only the new picture is held', { config: { packs: ['superheroes'] }, pictures: ['one', 'two'] }, async ({ page, seen, later }) => {
+    await later(1000);
+    // Two different pictures asked for: a second fetch of the first one isn't a change.
+    const changed = () => new Set(seen.pictures).size >= 2;
+    for (let i = 0; i < 12 && !changed(); i++) await later(60000);
+    ok(changed(), 'the picture changed: ' + seen.pictures.join(' '));
+    await later(3000);
+    const held = await page.evaluate(() => [].map.call(document.querySelectorAll('#bg > div > i'), (i) => i.style.backgroundImage).filter((b) => /url\(/.test(b)));
+    ok(held.length === 1, 'one picture held, not two: ' + held.join(' '));
   });
 };
