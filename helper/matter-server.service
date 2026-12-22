@@ -16,9 +16,12 @@ ExecStart=/opt/matter-server/node_modules/.bin/matter-server --storage-path /var
 Environment=NODE_OPTIONS=--max-old-space-size=128
 Restart=on-failure
 RestartSec=30
-# Past these, systemd slows it, then stops it. Raspberry Pi kernels leave memory limits
-# off unless cgroup_enable=memory is on the kernel command line, so for now only the
-# limit above holds.
+# If the Pi runs out of memory, Linux stops this first, so Pi-hole keeps answering. This
+# holds on any kernel (#4). It goes before the BespokeUI helper (500), which is far smaller.
+OOMScoreAdjust=700
+# Past these, systemd slows it, then stops it, but only where memory limits are on.
+# Raspberry Pi OS turns them off on small boards (the Zero 2 W's firmware adds
+# cgroup_disable=memory), so there the Node limit and OOMScoreAdjust above do the work.
 MemoryHigh=150M
 MemoryMax=200M
 NoNewPrivileges=yes

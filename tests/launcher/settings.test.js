@@ -8,7 +8,10 @@
 module.exports = async (base, { scenario, ok }) => {
   const DEFAULTS = { 'weather.place': '', 'weather.unit': 'f', 'weather.plainHttp': false, 'helper.indoor': '', 'helper.pihole': '' };
   function run(name, opts, body) {
-    const st = { values: Object.assign({}, DEFAULTS, opts.values), rev: 'own-0', meteo: [], pi: [] };
+    const st = { values: Object.assign({}, DEFAULTS, opts.values), rev: 'own-0', meteo: [], pi: [], held: null };
+    // opts.holdGlasshouse: Glasshouse's weather answers only once the scenario calls st.letGo().
+    if (opts.holdGlasshouse) st.held = new Promise((resolve) => { st.letGo = resolve; });
+    st.served = new Promise((resolve) => { st.didServe = resolve; });
     return scenario(name, base, {
       time: '2026-12-17T12:00:50',
       config: opts.config || {},
@@ -30,7 +33,9 @@ module.exports = async (base, { scenario, ok }) => {
           return true;
         }
         if (u.pathname === '/api/home/weather') {
+          if (st.held) await st.held;
           await json({ ok: true, condition: 'rainy', temp: 12, city: 'Test' });
+          st.didServe();
           return true;
         }
         if (u.pathname === '/api/home/store') {
@@ -98,6 +103,17 @@ module.exports = async (base, { scenario, ok }) => {
     values: { 'weather.place': '1.5, 2.5', 'weather.unit': 'f' },
   }, async ({ st }) => {
     ok(st.meteo.length === 1 && st.meteo[0].indexOf('fahrenheit') === -1, 'Celsius: ' + st.meteo[0]);
+  });
+
+  await run('Glasshouse\'s weather answering after Open-Meteo\'s doesn\'t cover it', {
+    values: { 'weather.place': '1.5, 2.5' },
+    holdGlasshouse: true,
+  }, async ({ st, later, wx }) => {
+    ok(st.meteo.length === 1 && await wx() === '40°F', 'Open-Meteo\'s reading shows: ' + await wx());
+    st.letGo();
+    await st.served;
+    await later(1000);
+    ok(await wx() === '40°F', 'still, once Glasshouse\'s answers: ' + await wx());
   });
 
   await run('Bad values count as none', {
