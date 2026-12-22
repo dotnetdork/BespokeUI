@@ -58,8 +58,7 @@ Then open it and fill in what you want:
 - `place`: your latitude and longitude, for the weather. Leave them `null` to use
   Glasshouse's own weather instead. Set `fahrenheit` to `false` for Celsius. Older TVs
   (webOS 3 and some 4) can't reach Open-Meteo over HTTPS and show Glasshouse's weather
-  instead. Setting `plainHttp` to `true` lets them ask over plain HTTP, but that sends your
-  coordinates unencrypted.
+  instead. BespokeUI never asks over plain HTTP, since the request carries your coordinates.
 - `indoor` and `pihole`: the Pi helper's addresses, if you set it up
   ([HELPER.md](HELPER.md)). Left `null` (and empty on the dashboard), those widgets stay
   hidden.

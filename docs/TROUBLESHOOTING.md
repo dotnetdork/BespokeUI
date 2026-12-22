@@ -59,8 +59,8 @@ be reached, or `place` in `launcher/config.js` has no latitude and longitude, th
 shows Glasshouse's own weather instead, which has less detail and no C or F after the
 degree sign. Check the coordinates and that the TV can reach the internet. It tries
 Open-Meteo again after 10 minutes, and keeps its last reading up for up to 2 hours
-meanwhile. On webOS 3 and some 4 TVs, Open-Meteo works only with `plainHttp: true` in
-`place` (see [INSTALL.md](INSTALL.md)).
+meanwhile. webOS 3 and some 4 TVs can't reach Open-Meteo over HTTPS, so they always show
+Glasshouse's weather.
 
 ## The launcher
 

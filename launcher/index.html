@@ -427,9 +427,8 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   var CONFIG = window.BESPOKE || {};
   // What Automatic falls back on when a port's name gives no clue: { port: device id }.
   var START = CONFIG.start || {};
-  // Where the weather is for, its unit, and whether plain HTTP may be used to Open-Meteo for
-  // TVs whose HTTPS can't reach it. Open-Meteo is asked at most every 30 minutes.
-  var PLACE = { lat: null, lon: null, fahrenheit: true, plainHttp: false }, HAS_PLACE = false;
+  // Where the weather is for, and its unit. Open-Meteo is asked at most every 30 minutes.
+  var PLACE = { lat: null, lon: null, fahrenheit: true }, HAS_PLACE = false;
   // The indoor temperature: a small helper on the home network reads it from the Nest
   // and answers here (docs/HELPER.md). Asked every 30 seconds. null leaves the corner empty.
   var INDOOR = null;
@@ -1609,12 +1608,12 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     showWeather(iconOfCode(c.weather_code, c.is_day), c.temperature_2m, WMO[c.weather_code] || '', hi, lo, rain);
   }
 
-  // HTTPS first, every time. webOS 3's certificate list is too old for Open-Meteo's, so with
-  // place.plainHttp on, plain HTTP next: that sends the latitude and longitude (your home)
-  // unencrypted. With it off, Glasshouse's own weather stands in.
-  function fetchMeteo(done, plain) {
+  // HTTPS only: the request carries the latitude and longitude (your home). webOS 3's
+  // certificate list is too old for Open-Meteo's, so there it fails and Glasshouse's own
+  // weather stands in, which Glasshouse's server fetches over HTTPS with its own certificates.
+  function fetchMeteo(done) {
     var asked = meteoFor();
-    var url = (plain ? 'http' : 'https') + '://api.open-meteo.com/v1/forecast?latitude=' + PLACE.lat + '&longitude=' + PLACE.lon +
+    var url = 'https://api.open-meteo.com/v1/forecast?latitude=' + PLACE.lat + '&longitude=' + PLACE.lon +
       '&current=temperature_2m,weather_code,is_day' +
       '&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=1&timezone=auto' +
       (PLACE.fahrenheit ? '&temperature_unit=fahrenheit' : '');
@@ -1635,9 +1634,7 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     };
     function missed(how) {
       if (asked !== meteoFor()) { done(); return; }
-      var fallBack = !plain && PLACE.plainHttp;
-      log('error', 'weather: Open-Meteo ' + how + (plain ? ' over plain HTTP' : ' over HTTPS') + (fallBack ? ', trying plain HTTP' : ''));
-      if (fallBack) return fetchMeteo(done, true);
+      log('error', 'weather: Open-Meteo ' + how + ' over HTTPS');
       meteoFailedAt = new Date().getTime(); done();
     }
     x.onerror = function () { missed("didn't answer"); };
@@ -1667,7 +1664,7 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   // Open-Meteo's reading, asked for every 30 minutes; after a failure, again in 10 (or on the
   // next round while waking). Until then the last reading stays up, but after 2 hours with
   // none newer Glasshouse's stands in, so an old one never passes for today's. One request at
-  // a time: a slow one can take 10 s, or 20 with plainHttp, so what there is shows meanwhile
+  // a time: a slow one can take 10 s, so what there is shows meanwhile
   // (the last reading, or Glasshouse's when there's none or it's too old).
   function weather() {
     var now = new Date().getTime();
@@ -1858,15 +1855,14 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     var c = CONFIG.place || {}, was = meteoFor(), ll = latLon(s['weather.place']), from = {};
     from.place = typeof c.lat === 'number' && typeof c.lon === 'number' ? 'config.js' : ll ? 'dashboard' : 'none';
     if (from.place === 'config.js') ll = [c.lat, c.lon];
-    // The unit and plainHttp go with the place: config.js's win when it sets the place too.
-    // Without one, only a choice the old config.example.js didn't make wins (Celsius, plain
-    // HTTP on), so a config.js copied from it (fahrenheit: true, plainHttp: false) doesn't
-    // hide the dashboard's.
+    // The unit goes with the place: config.js's wins when it sets the place too. Without
+    // one, only a choice the old config.example.js didn't make wins (Celsius), so a config.js
+    // copied from it (fahrenheit: true) doesn't hide the dashboard's. A plainHttp left in an
+    // old config.js is ignored: the weather goes over HTTPS only.
     var mine = from.place === 'config.js';
     PLACE = {
       lat: ll ? ll[0] : null, lon: ll ? ll[1] : null,
-      fahrenheit: typeof c.fahrenheit === 'boolean' && (mine || !c.fahrenheit) ? c.fahrenheit : s['weather.unit'] !== 'c',
-      plainHttp: typeof c.plainHttp === 'boolean' && (mine || c.plainHttp) ? c.plainHttp : s['weather.plainHttp'] === true
+      fahrenheit: typeof c.fahrenheit === 'boolean' && (mine || !c.fahrenheit) ? c.fahrenheit : s['weather.unit'] !== 'c'
     };
     HAS_PLACE = !!ll;
     INDOOR = helperAt(CONFIG.indoor); from.nest = INDOOR ? 'config.js' : 'none';
