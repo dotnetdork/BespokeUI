@@ -17,6 +17,13 @@ http://localhost:<Glasshouse's port> on the TV, so only a localhost Origin gets 
 (CORS). A request must name the Pi by its address, so a web page can't reach the helper
 by pointing a name of its own at the Pi (DNS rebinding); to use a name in config.js
 instead, list it in BESPOKEUI_HOSTNAMES (docs/HELPER.md).
+
+With a key (the credential "helper-key", docs/HELPER.md) every reading goes out sealed with
+it (PyNaCl's SecretBox, from the python3-nacl package), so nothing else on the network can
+read the numbers or slip in numbers of its own. The launcher sends a fresh random code with
+each request (?n=), and the helper seals it in with the reading, so an old answer replayed
+later doesn't pass either. With BESPOKEUI_ALLOW set, only those addresses (the TV's) and the
+Pi itself, at 127.0.0.1 or ::1, get an answer at all.
 """
 import base64
 import ipaddress
@@ -47,6 +54,8 @@ LAUNCHER_ORIGIN = re.compile(r'^http://(localhost|127\.0\.0\.1)(:\d{1,5})?$')
 LAUNCHER_HOSTS = {'localhost': 'http://localhost', '127.0.0.1': 'http://127.0.0.1'}
 # Names (not addresses) the TV may use for this Pi, from the service file, e.g. "pi.hole,pihole".
 HOSTNAMES = set(n.strip().lower().rstrip('.') for n in os.environ.get('BESPOKEUI_HOSTNAMES', '').split(',') if n.strip())
+# The launcher's code for one request: 16 random bytes, as 32 lowercase hex digits.
+CHALLENGE = re.compile(r'(?:^|&)n=([0-9a-f]{32})(?:&|$)')
 
 
 def log(*parts):
@@ -62,6 +71,76 @@ def read_password():
             return f.read().strip()
     except OSError:
         return ''
+
+
+def read_key():
+    """The 32-byte key, or None when the file is missing or empty (answers then go out plain).
+    A file that holds something else, or can't be read, stops the helper: a typo or a wrong
+    permission mustn't turn encryption off."""
+    folder = os.environ.get('CREDENTIALS_DIRECTORY')
+    path = os.path.join(folder, 'helper-key') if folder else os.environ.get('BESPOKEUI_KEY_FILE', '')
+    try:
+        with open(path, encoding='ascii') as f:
+            text = f.read().strip()
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        raise SystemExit('helper-key at %s can\'t be read (%s); see docs/HELPER.md' % (path, e.strerror or e))
+    except ValueError:
+        text = '?'
+    if not text:
+        return None
+    try:
+        key = base64.b64decode(text, validate=True)
+    except ValueError:
+        key = b''
+    if len(key) != 32:
+        raise SystemExit('helper-key must be 32 bytes in base64 (44 characters); see docs/HELPER.md')
+    return key
+
+
+def sealer(key):
+    """A function that seals a reading for the launcher, or None with no key."""
+    if key is None:
+        return None
+    try:
+        from nacl.secret import SecretBox
+    except ImportError:
+        raise SystemExit('helper-key is set but PyNaCl is missing: sudo apt install python3-nacl')
+    box = SecretBox(key)
+    # encrypt() picks a random nonce and puts it in front, as the launcher expects.
+    return lambda body: {'box': base64.b64encode(bytes(box.encrypt(json.dumps(body).encode()))).decode()}
+
+
+def allowed_addresses(text):
+    """The addresses in BESPOKEUI_ALLOW (comma-separated), or an empty set for anyone on the
+    network. One that isn't an address stops the helper, rather than locking out the TV."""
+    out = set()
+    for part in text.split(','):
+        if part.strip():
+            try:
+                out.add(ipaddress.ip_address(part.strip()))
+            except ValueError:
+                raise SystemExit('BESPOKEUI_ALLOW holds %r, which is not an address' % part.strip()[:60])
+    return out
+
+
+SEAL = None                   # set in main() from the key
+ALLOW = set()                 # set in main() from BESPOKEUI_ALLOW
+
+
+def client_ok(address):
+    """True when ALLOW is empty, or the request comes from one of its addresses or from this Pi
+    over loopback (a request to the Pi's own network address comes from that address instead)."""
+    if not ALLOW:
+        return True
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    if getattr(ip, 'ipv4_mapped', None):
+        ip = ip.ipv4_mapped
+    return ip.is_loopback or ip in ALLOW
 
 
 class Feed:
@@ -371,6 +450,7 @@ def host_ok(host):
 
 
 REFUSED_ORIGINS = set()   # page addresses refused leave so far, each logged once
+REFUSED_CLIENTS = set()   # addresses not in BESPOKEUI_ALLOW refused so far, each logged once
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -419,25 +499,32 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self.deadline.cancel()   # the request is in; the answer may take longer
+        if not client_ok(self.client_address[0]):
+            client = self.client_address[0]
+            if client not in REFUSED_CLIENTS and len(REFUSED_CLIENTS) < 20:
+                REFUSED_CLIENTS.add(client)   # if this is the TV, its address changed
+                log('refused', client[:60], '(not in BESPOKEUI_ALLOW)')
+            return self.send(403, {'ok': False, 'error': 'this helper answers only the addresses in BESPOKEUI_ALLOW'})
         if not host_ok(self.headers.get('Host')):
             return self.send(403, {'ok': False, 'error': 'use the Pi\'s address, or list this name in BESPOKEUI_HOSTNAMES'})
-        path = self.path.split('?', 1)[0]
-        if path == '/pihole':
+        path, _, query = self.path.partition('?')
+        if path in ('/pihole', '/indoor'):
+            code = CHALLENGE.search(query)
+            if SEAL and not code:
+                return self.send(400, {'ok': False, 'error': 'this helper seals its answers: give the launcher its key (docs/HELPER.md)'})
+            feed, name = (PIHOLE_FEED, 'pihole') if path == '/pihole' else (NEST_FEED, 'nest')
             try:
-                d, age = PIHOLE_FEED.read()
-                return self.send(200, dict(d, age=round(age)))
+                d, age = feed.read()
             except Exception as e:  # any failure is a miss for the TV, never a crash here
-                log('pihole:', e)
-                return self.send(503, {'ok': False, 'error': 'Pi-hole not readable'})
-        if path == '/indoor':
-            try:
-                d, age = NEST_FEED.read()
-                return self.send(200, dict(d, age=round(age)))
-            except Exception as e:  # a miss for the TV, never a crash here
-                log('nest:', e)
-                return self.send(503, {'ok': False, 'error': 'Nest not readable'})
+                log(name + ':', e)
+                return self.send(503, {'ok': False, 'error': ('Pi-hole' if name == 'pihole' else 'Nest') + ' not readable'})
+            body = dict(d, age=round(age))
+            if SEAL:
+                # Which feed and which request it answers, sealed in with the numbers.
+                body = SEAL(dict(body, feed=path[1:], n=code.group(1)))
+            return self.send(200, body)
         if path == '/':
-            return self.send(200, {'ok': True, 'feeds': ['/pihole', '/indoor']})
+            return self.send(200, {'ok': True, 'feeds': ['/pihole', '/indoor'], 'sealed': bool(SEAL)})
         return self.send(404, {'ok': False})
 
     def log_message(self, fmt, *args):
@@ -470,11 +557,16 @@ class Server(ThreadingHTTPServer):
 
 
 def main():
+    global SEAL, ALLOW
+    SEAL = sealer(read_key())
+    ALLOW = allowed_addresses(os.environ.get('BESPOKEUI_ALLOW', ''))
     server = Server(('0.0.0.0', PORT), Handler)
     # systemd's stop (SIGTERM): end serve_forever from another thread (shutdown waits for it),
     # then log out below. A second signal does the same again, so it can't cut the logout short.
     signal.signal(signal.SIGTERM, lambda signum, frame: threading.Thread(target=server.shutdown, daemon=True).start())
-    log('bespokeui-helper listening on port %d' % PORT)
+    log('bespokeui-helper listening on port %d, answers %s, %s' % (
+        PORT, 'sealed' if SEAL else 'NOT sealed (no helper-key)',
+        'for %d address(es) only' % len(ALLOW) if ALLOW else 'for anyone on the network'))
     try:
         server.serve_forever()
     except KeyboardInterrupt:

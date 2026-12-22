@@ -371,6 +371,8 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
 // your own. A Superheroes pack of your own (packs: ['superheroes']) takes its place.
 (window.THEMES = window.THEMES || []).push({ id: 'superheroes', name: 'Superheroes', change: 'punch', pictures: [], builtIn: true });
 // Packs of your own, named in config.js (packs), load after the ones that come with it.
+// TweetNaCl 1.0.3 (vendor/tweetnacl), only with a helper key set: it opens the helper's sealed answers.
+if (window.BESPOKE && window.BESPOKE.helperKey) document.write('<script src="vendor/tweetnacl/nacl.min.js"><\/script>');
 (function () {
   var own = (window.BESPOKE && window.BESPOKE.packs) || [], i;
   for (i = 0; i < own.length; i++) {
@@ -435,6 +437,9 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   // Pi-hole's numbers for today, passed on by the same helper (Pi-hole itself answers
   // only on its own box, and only with a password). null leaves it out.
   var PIHOLE = null;
+  // The helper's key (config.js helperKey, docs/HELPER.md): with it, only answers sealed with
+  // it, for this page's own request, are taken. 'bad' when one is set but can't be used.
+  var KEY = helperKey(CONFIG.helperKey);
   // Apps whose id starts like these go in System; every other app goes in Apps.
   var SYSTEM = /^(com\.webos\.|com\.lge\.|com\.palm\.)/;
   // Background theme packs, each a folder in themes/ with its pictures and a theme.js
@@ -1691,6 +1696,42 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   var FEED_EVERY = 30000, FEED_RETRY = 30000, FEED_STALE = 600, FEED_GONE = 30 * 60;
   // name: what the log calls it. A feed logs when it stops answering and when it answers
   // again, not each miss: two feeds missing every 30 seconds would fill the log.
+  // The key as 32 bytes, null with none, or 'bad' (not 32 bytes in base64, or this TV lacks
+  // nacl or random numbers): the widgets then stay out rather than take unsealed answers.
+  function helperKey(v) {
+    var raw, out, i;
+    if (v === null || v === undefined || v === '') return null;
+    try { raw = window.atob(trimmed(String(v))); } catch (e) { return 'bad'; }
+    if (raw.length !== 32) return 'bad';
+    if (!window.nacl || !window.nacl.secretbox || !window.crypto || !window.crypto.getRandomValues) return 'nolib';
+    out = new Uint8Array(32);
+    for (i = 0; i < 32; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+  // A fresh code for one request: 16 random bytes as 32 hex digits.
+  function challenge() {
+    var b = new Uint8Array(16), s = '', i;
+    window.crypto.getRandomValues(b);
+    for (i = 0; i < 16; i++) s += (b[i] < 16 ? '0' : '') + b[i].toString(16);
+    return s;
+  }
+  // The reading inside a sealed answer { box }, or null unless it opens with the key and
+  // answers this request (code) for this feed. The box is the nonce (24 bytes), then the rest.
+  function unseal(d, code, path) {
+    var raw, box, plain, s = '', i, out = null;
+    if (typeof d.box !== 'string') return null;
+    try { raw = window.atob(d.box); } catch (e) { return null; }
+    if (raw.length < 40) return null;
+    box = new Uint8Array(raw.length);
+    for (i = 0; i < raw.length; i++) box[i] = raw.charCodeAt(i);
+    plain = window.nacl.secretbox.open(box.subarray(24), box.subarray(0, 24), KEY);
+    if (!plain) return null;
+    for (i = 0; i < plain.length; i++) s += String.fromCharCode(plain[i]);
+    try { out = JSON.parse(s); } catch (e) {}
+    return out && typeof out === 'object' && out.n === code && out.feed === path ? out : null;
+  }
+  // The helper's name for each feed, sealed into its answers.
+  var FEED_PATH = { nest: 'indoor', 'pi-hole': 'pihole' };
   function feed(name, url, good, show) {
     var f = { url: url, data: null, got: 0, at: 0, wait: 0, failing: false };
     // Seconds since the device last confirmed these numbers.
@@ -1705,14 +1746,19 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
         if (!f.failing) { f.failing = true; log('error', name + ': ' + how); }
         f.wait = waking() ? WAKE_RETRY : FEED_RETRY; show();
       }
-      var from = f.url;
-      x.open('GET', from, true);
+      var from = f.url, code = '';
+      if (KEY === 'bad') { miss("helperKey in config.js isn't a usable key (docs/HELPER.md)"); return; }
+      if (KEY === 'nolib') { miss("can't open sealed answers: vendor/tweetnacl/nacl.min.js didn't load, or this browser has no crypto.getRandomValues"); return; }
+      if (KEY) code = challenge();
+      x.open('GET', code ? from + (from.indexOf('?') < 0 ? '?' : '&') + 'n=' + code : from, true);
       x.timeout = 8000;
       x.onload = function () {
         var d = null;
         if (from !== f.url) return;
         try { d = JSON.parse(x.responseText); } catch (e) {}
         if (x.status !== 200) { miss('the helper answered ' + x.status); return; }
+        if (KEY && d && typeof d.box !== 'string') { miss("the helper's answer wasn't sealed: give the helper the same key (docs/HELPER.md)"); return; }
+        if (KEY && d && !(d = unseal(d, code, FEED_PATH[name]))) { miss("the helper's answer didn't open with the key: a different key, or not from the helper"); return; }
         if (!d || !good(d)) { miss('the helper sent no usable reading'); return; }
         if ((d.age || 0) > FEED_GONE) { miss("the helper's reading is over 30 minutes old"); return; }
         if (f.failing) { f.failing = false; log('event', name + ': answering again'); }
