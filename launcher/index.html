@@ -817,12 +817,12 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   function clearPicture() {
     bgReq++;
     for (var i = 0; i < bgLayers.length; i++) { css(bgLayers[i], 'transition', 'opacity 1.1s ease-out'); bgLayers[i].style.opacity = 0; }
-    // Once faded, the old picture's drift stops, so nothing runs unseen; the next picture
-    // arrives like the first one, without the flash.
+    // Once faded, the old picture's drift stops, so nothing runs unseen, and it's let go;
+    // the next picture arrives like the first one, without the flash.
     var req = bgReq;
     setTimeout(function () {
       if (req !== bgReq) return;
-      for (var i = 0; i < bgLayers.length; i++) bgLayers[i].firstChild.className = '';
+      for (var i = 0; i < bgLayers.length; i++) { bgLayers[i].firstChild.className = ''; bgLayers[i].firstChild.style.backgroundImage = 'none'; }
       bgCount = 0;
     }, 1200);
   }
@@ -863,9 +863,14 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
       }
     } else css(inc, 'transition', 'opacity 1.1s ease-out');
     inc.style.opacity = 1;
-    // Once covered, the old picture is put away and stops drifting.
+    // Once covered, the old picture is put away and stops drifting, and let go, so the TV
+    // holds one picture, not two (#32). A change that comes sooner cancels this, so the
+    // picture it's fading out from is still there.
     clearTimeout(bgOutTimer);
-    bgOutTimer = setTimeout(function () { bgOutTimer = null; css(out, 'transition', 'none'); out.style.opacity = 0; out.firstChild.className = ''; }, 1200);
+    bgOutTimer = setTimeout(function () {
+      bgOutTimer = null; css(out, 'transition', 'none'); out.style.opacity = 0;
+      out.firstChild.className = ''; out.firstChild.style.backgroundImage = 'none';
+    }, 1200);
     bgFront = 1 - bgFront; bgCount++;
     return flush;
   }
