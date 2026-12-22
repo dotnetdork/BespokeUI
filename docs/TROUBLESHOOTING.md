@@ -34,13 +34,27 @@ reading in 30 minutes. Check, in order:
 1. The helper is running: `systemctl status bespokeui-helper` on the Pi.
 2. The TV can reach it. From a computer on the same network, open
    `http://<pi-ip>:8099/pihole`. If that doesn't load, check the firewall rule in
-   [HELPER.md](HELPER.md#install-the-helper).
+   [HELPER.md](HELPER.md#install-the-helper). If you [sealed the answers](HELPER.md#seal-the-answers),
+   only the TV gets through: ask from the Pi at `http://127.0.0.1:8099/` instead, which
+   should say `"sealed": true`.
 3. What the helper says. An answer of `503` with `Pi-hole not readable` usually means the
    app password is wrong or missing; set it again ([HELPER.md](HELPER.md#pi-hole)).
    `Nest not readable` means the Matter server can't reach the thermostat; see
    [If the Pi can't reach the Nest](HELPER.md#if-the-pi-cant-reach-the-nest).
 4. The address in `launcher/config.js` matches the Pi, and you built and uploaded again
    after changing it.
+5. With sealed answers, what the TV's log says (Glasshouse's log, or the dashboard):
+   - "the helper's answer wasn't sealed": the helper has no key. Check step 3 of
+     [Seal the answers](HELPER.md#seal-the-answers) and the helper's log.
+   - "the helper's answer didn't open with the key": the two keys differ. Copy the Pi's
+     key into `config.js` again and rebuild.
+   - "helperKey in config.js isn't a usable key": it isn't 44 characters of base64. The
+     launcher then asks nothing.
+   - "can't open sealed answers": the launcher was built without `vendor/tweetnacl/`, or
+     that file didn't load. Build and install it again.
+   - The helper's own log (`journalctl -u bespokeui-helper`) says when it refused an
+     address not in `BESPOKEUI_ALLOW` (the TV's address may have changed), or stopped
+     because its key file can't be read or isn't a key.
 
 **The top line says "12 min ago" or similar.** The last reading is more than 10 minutes old.
 The widget keeps showing it, with its age, until 30 minutes have passed. This is normal
@@ -59,8 +73,8 @@ be reached, or `place` in `launcher/config.js` has no latitude and longitude, th
 shows Glasshouse's own weather instead, which has less detail and no C or F after the
 degree sign. Check the coordinates and that the TV can reach the internet. It tries
 Open-Meteo again after 10 minutes, and keeps its last reading up for up to 2 hours
-meanwhile. On webOS 3 and some 4 TVs, Open-Meteo works only with `plainHttp: true` in
-`place` (see [INSTALL.md](INSTALL.md)).
+meanwhile. webOS 3 and some 4 TVs can't reach Open-Meteo over HTTPS, so they always show
+Glasshouse's weather.
 
 ## The launcher
 

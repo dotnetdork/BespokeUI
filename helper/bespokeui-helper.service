@@ -11,6 +11,11 @@ ExecStart=/usr/bin/python3 -I /opt/bespokeui-helper/bespokeui-helper.py
 LoadCredential=pihole-password:/etc/bespokeui-helper/pihole-password
 # Names the TV may use for this Pi in config.js, if not its address (comma-separated).
 #Environment=BESPOKEUI_HOSTNAMES=pi.hole
+# The key that seals the answers (docs/HELPER.md, "Seal the answers"). Take the # off once
+# /etc/bespokeui-helper/helper-key exists: systemd won't start the helper without the file.
+#LoadCredential=helper-key:/etc/bespokeui-helper/helper-key
+# Only the TV (and this Pi) get an answer: the TV's address, or several comma-separated.
+#Environment=BESPOKEUI_ALLOW=192.168.1.20
 DynamicUser=yes
 Restart=on-failure
 RestartSec=15

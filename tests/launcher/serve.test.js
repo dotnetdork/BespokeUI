@@ -51,13 +51,13 @@ module.exports = async (base, { ok }) => {
   const post = (p, b) => fetch(base + p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b || {}) }).then((r) => r.json());
   const store = () => fetch(base + '/api/home/store').then((r) => r.json());
   const first = (await store()).values;
-  ok(first['weather.place'] !== undefined && first['weather.plainHttp'] !== undefined, 'the store answers launcher.json\'s settings, defaults included');
+  ok(first['weather.place'] !== undefined && first['helper.indoor'] !== undefined, 'the store answers launcher.json\'s settings, defaults included');
   const rev = (await post('/api/home/beat')).launcherSettings;
   ok(typeof rev === 'string' && rev, 'the heartbeat says which save the settings are at: ' + rev);
-  await post('/dev/state', { settings: { 'weather.unit': 'c', 'weather.plainHttp': 'yes', 'not.ours': 1 } });
+  await post('/dev/state', { settings: { 'weather.unit': 'c', 'helper.indoor': 7, 'not.ours': 1 } });
   const saved = (await store()).values;
   ok(saved['weather.unit'] === 'c', 'a save is kept');
-  ok(saved['weather.plainHttp'] === first['weather.plainHttp'] && saved['not.ours'] === undefined, 'a value of the wrong kind or a key not in launcher.json is not');
+  ok(saved['helper.indoor'] === first['helper.indoor'] && saved['not.ours'] === undefined, 'a value of the wrong kind or a key not in launcher.json is not');
   ok((await post('/api/home/beat')).launcherSettings !== rev, 'and the heartbeat marks it');
   await post('/dev/state', { settings: { 'weather.unit': 'kelvin', 'weather.place': 'x'.repeat(41) } });
   const refused = (await store()).values;

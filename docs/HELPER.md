@@ -11,8 +11,9 @@ your home network. I run it on the same Pi as Pi-hole. It answers the TV on port
   mode the helper doesn't know, it sends the raw number as `modeRaw`. When it can't be read
   at all, it answers 503.
 
-It uses only Python's standard library, runs as a systemd service under a throwaway user,
-and the firewall lets only your home network reach the port. You can set up either half on
+It uses only Python's standard library (plus PyNaCl, if you seal its answers), runs as a
+systemd service under a throwaway user, and the firewall lets only your home network reach
+the port. You can set up either half on
 its own. The files are in `helper/`; run the commands below on the Pi from a copy of that
 folder.
 
@@ -43,7 +44,7 @@ pihole: 'http://192.168.1.10:8099/pihole',
 Use the Pi's address there, as above. The helper refuses a request that names it some other
 way, so a web page can't reach it by pointing a name of its own at the Pi. Its answers are
 also readable only by the launcher page on the TV, not by other web pages, though `curl` on
-your network still works. To use a name such as `pi.hole` instead of the address, list it in
+your network still works. To stop that too, [seal the answers](#seal-the-answers). To use a name such as `pi.hole` instead of the address, list it in
 the service file: in `/etc/systemd/system/bespokeui-helper.service`, take the `#` off this
 line and put your name (or several, comma-separated) after the `=`:
 
@@ -126,6 +127,90 @@ sudo /etc/NetworkManager/dispatcher.d/90-nest-neighbor eth0 up   # now, not only
 It assumes the Nest's local IPv6 address is built from its MAC address, which is the usual
 case. If you replace the Nest, update the MAC.
 
+## Seal the answers
+
+Out of the box, the helper's answers cross your network as plain text: any device on it can
+read your Pi-hole numbers and the Nest's temperature, and could send the TV made-up ones.
+Sealing fixes both. The helper and the launcher share a secret key; the helper encrypts each
+answer with it, and the launcher takes only answers that open with that key and match the
+question it just asked, so an old answer replayed later is refused too. Once a key is set,
+the helper never answers in plain text, and the launcher never accepts plain text.
+
+It's optional, and it takes about ten minutes. You'll need ssh on the Pi, and a way to edit
+files on the TV and rebuild the launcher, as in [INSTALL.md](INSTALL.md).
+
+In these steps the TV is at `192.168.1.20`. Give it a fixed address in your router (or
+Pi-hole's DHCP) first, so the address doesn't change.
+
+**1. Install PyNaCl on the Pi.** The helper uses it to encrypt (XSalsa20-Poly1305, from
+libsodium). It's Debian's own package, about half a megabyte:
+
+```sh
+sudo apt install python3-nacl
+```
+
+**2. Make the key on the Pi,** without it showing on screen. This writes 32 random bytes,
+as 44 characters of base64, to a file only root can read:
+
+```sh
+sudo install -m 600 /dev/null /etc/bespokeui-helper/helper-key
+head -c 32 /dev/urandom | base64 | sudo tee /etc/bespokeui-helper/helper-key >/dev/null
+```
+
+**3. Turn it on in the service file.** In `/etc/systemd/system/bespokeui-helper.service`,
+take the `#` off these two lines, and put your TV's address in the second. The second line
+makes the helper answer only the TV, and the Pi itself at `127.0.0.1`:
+
+```ini
+LoadCredential=helper-key:/etc/bespokeui-helper/helper-key
+Environment=BESPOKEUI_ALLOW=192.168.1.20
+```
+
+Then restart it, and check the log says so:
+
+```sh
+sudo systemctl daemon-reload && sudo systemctl restart bespokeui-helper
+journalctl -u bespokeui-helper -n 3    # "answers sealed, for 1 address(es) only"
+```
+
+**4. Narrow the firewall to the TV,** in place of the whole network:
+
+```sh
+sudo ufw allow from 192.168.1.20 to any port 8099 proto tcp comment 'BespokeUI helper - TV only'
+sudo ufw delete allow from 192.168.1.0/24 to any port 8099 proto tcp
+```
+
+**5. Give the launcher the same key.** Show it once on the Pi with
+`sudo cat /etc/bespokeui-helper/helper-key`, and copy it into `launcher/config.js`:
+
+```js
+helperKey: 'the 44 characters from the Pi',
+```
+
+Put it in `config.js` only, never in the Glasshouse dashboard, and don't paste it anywhere
+else. Then build and install the launcher again ([INSTALL.md](INSTALL.md)).
+
+**6. Set a Glasshouse token.** This one matters. Without a token, Glasshouse lets any
+device on your network read the launcher's files, `config.js` and its key included. With
+one, only the TV itself and whoever has the token can. On the TV, in
+`/var/lib/tvweb/config.json`, set a long random `token` (see Glasshouse's
+[security notes](https://github.com/rorygallagher2024/glasshouse/blob/main/docs/SECURITY.md)),
+then restart Glasshouse or the TV. Phones and browsers then open the dashboard with
+`?k=` and the token once, or by scanning the TV app's pairing code.
+
+**7. Check it.** With the TV-only lock on, ask from the Pi itself, at `127.0.0.1`:
+
+```sh
+curl -s http://127.0.0.1:8099/           # "sealed": true
+curl -s http://127.0.0.1:8099/pihole     # refused: the answer needs the launcher's key
+```
+
+On the TV, the Nest and Pi-hole widgets fill in as before. If they don't, the TV's log says
+why ([TROUBLESHOOTING.md](TROUBLESHOOTING.md)): most often the two keys differ.
+
+To change the key, repeat steps 2 and 5. To stop sealing, put the `#` back on both lines in
+step 3, restart the helper, and set `helperKey: null` in `config.js`.
+
 ## Check it
 
 ```sh
@@ -143,6 +228,7 @@ sudo systemctl disable --now bespokeui-helper
 sudo rm /etc/systemd/system/bespokeui-helper.service && sudo systemctl daemon-reload
 sudo rm -r /opt/bespokeui-helper /etc/bespokeui-helper
 sudo ufw delete allow from 192.168.1.0/24 to any port 8099 proto tcp
+sudo ufw delete allow from 192.168.1.20 to any port 8099 proto tcp   # if you sealed it
 # The Matter part:
 sudo systemctl disable --now matter-server && sudo rm /etc/systemd/system/matter-server.service
 sudo rm -r /opt/matter-server /var/lib/matter-server && sudo userdel matter-server

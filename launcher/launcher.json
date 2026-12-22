@@ -4,7 +4,7 @@
       "key": "weather.place",
       "type": "text",
       "label": "Weather location",
-      "help": "Latitude and longitude in decimal degrees, such as 40.7128, -74.006. Leave it empty to use Glasshouse's own weather.",
+      "help": "Latitude and longitude in decimal degrees, such as 40.7128, -74.006. Leave it empty to use Glasshouse's own weather, which TVs that can't reach Open-Meteo securely (webOS 3 and some 4) show instead.",
       "placeholder": "40.7128, -74.006",
       "maxLength": 40
     },
@@ -17,13 +17,6 @@
         { "value": "c", "label": "Celsius" }
       ],
       "default": "f"
-    },
-    {
-      "key": "weather.plainHttp",
-      "type": "toggle",
-      "label": "Weather over plain HTTP",
-      "help": "For TVs that can't reach Open-Meteo over HTTPS (webOS 3 and some 4). This sends your weather location unencrypted.",
-      "default": false
     },
     {
       "key": "helper.indoor",
