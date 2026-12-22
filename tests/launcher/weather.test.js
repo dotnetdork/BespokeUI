@@ -1,18 +1,20 @@
 'use strict';
 // The weather card: Open-Meteo when a place is set, Glasshouse's reading otherwise or as a
-// stand-in, plain HTTP only when plainHttp is on, and no pile of requests when it's slow.
+// stand-in, never plain HTTP (it carries the home's coordinates), and no pile of requests
+// when it's slow.
 // Open-Meteo and Glasshouse's weather are both faked.
 
 const READING = { current: { temperature_2m: 70.4, weather_code: 0, is_day: 1 },
   daily: { temperature_2m_max: [75], temperature_2m_min: [60], precipitation_probability_max: [0] } };
 
 module.exports = async (base, { scenario, ok }) => {
-  function run(name, plainHttp, mode, body) {
+  // oldPlainHttp: the plainHttp an old config.js may still carry (the launcher ignores it).
+  function run(name, oldPlainHttp, mode, body) {
     const seen = { https: 0, http: 0 };
     const ctl = { mode, hold: null, release: null };
     if (mode === 'slow') { ctl.mode = 'ok'; ctl.hold = new Promise((r) => { ctl.release = r; }); }
     const place = { lat: 1.5, lon: 2.5, fahrenheit: true };
-    if (plainHttp !== undefined) place.plainHttp = plainHttp;
+    if (oldPlainHttp !== undefined) place.plainHttp = oldPlainHttp;
     return scenario(name, base, {
       config: { place },
       time: '2026-12-17T12:00:00',
@@ -53,15 +55,13 @@ module.exports = async (base, { scenario, ok }) => {
     ok(seen.http === 0, 'no plain HTTP request (https=' + seen.https + ')');
     ok(t === '12°', 'Glasshouse reading, with no unit letter: ' + t);
   });
-  await run('HTTPS fails, plainHttp true', true, 'fail', async ({ seen }) => {
-    ok(seen.https === 1 && seen.http === 1, 'falls back to plain HTTP (https=' + seen.https + ' http=' + seen.http + ')');
-  });
-  await run('plainHttp true: HTTPS is tried again after a plain success', true, 'httpsfail', async ({ page, ctl, seen, wx }) => {
+  // An old config.js may still say plainHttp: true. It's ignored: Glasshouse's reading,
+  // which its server fetches over HTTPS, stands in.
+  await run('HTTPS fails, an old config.js with plainHttp true', true, 'httpsfail', async ({ page, seen, wx }) => {
+    await later(page, 11 * 60000);
     const t = await wx();
-    ok(t === '70°F' && seen.https === 1 && seen.http === 1, 'plain HTTP filled in: ' + t + ' (https=' + seen.https + ' http=' + seen.http + ')');
-    ctl.mode = 'ok';
-    await later(page, 31 * 60000);
-    ok(seen.https === 2 && seen.http === 1, 'next refresh goes over HTTPS (https=' + seen.https + ' http=' + seen.http + ')');
+    ok(seen.https >= 2 && seen.http === 0, 'HTTPS only, retried (https=' + seen.https + ' http=' + seen.http + ')');
+    ok(t === '12°', 'Glasshouse reading: ' + t);
   });
   await run('First load with a slow request', false, 'slow', async ({ page, ctl, wx }) => {
     let t = await wx();

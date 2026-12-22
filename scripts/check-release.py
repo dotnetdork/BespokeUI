@@ -27,7 +27,7 @@ import zipfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIMIT = 45 * 1024 * 1024
 # config.example.js without its comments and spaces: nothing in it belongs to one home.
-TEMPLATE = ('window.BESPOKE={place:{lat:null,lon:null,fahrenheit:null,plainHttp:null},'
+TEMPLATE = ('window.BESPOKE={place:{lat:null,lon:null,fahrenheit:null},'
             'indoor:null,pihole:null,start:{},packs:[]};')
 # Glasshouse's rules for launcher.json's settings (0.180 and later).
 KEY = re.compile(r'[A-Za-z][A-Za-z0-9_.-]{0,63}')

@@ -1,12 +1,12 @@
 'use strict';
 // Glasshouse's dashboard settings (launcher.json, Glasshouse 0.180 and later): the weather
-// place, its unit and plain HTTP, and the Pi helper's addresses, read from the store; what
+// place and its unit, and the Pi helper's addresses, read from the store; what
 // config.js sets wins; a bad value counts as none; the log says where each came from but
 // never the values; and a dashboard save (kit 6's storage.onChange) is used at once.
 // Glasshouse (heartbeat, storage), Open-Meteo and the Pi helper are faked.
 
 module.exports = async (base, { scenario, ok }) => {
-  const DEFAULTS = { 'weather.place': '', 'weather.unit': 'f', 'weather.plainHttp': false, 'helper.indoor': '', 'helper.pihole': '' };
+  const DEFAULTS = { 'weather.place': '', 'weather.unit': 'f', 'helper.indoor': '', 'helper.pihole': '' };
   function run(name, opts, body) {
     const st = { values: Object.assign({}, DEFAULTS, opts.values), rev: 'own-0', meteo: [], pi: [], held: null };
     // opts.holdGlasshouse: Glasshouse's weather answers only once the scenario calls st.letGo().
@@ -84,13 +84,14 @@ module.exports = async (base, { scenario, ok }) => {
   });
 
   await run('config.js\'s nulls leave it to the dashboard', {
-    config: { place: { lat: null, lon: null, fahrenheit: null, plainHttp: null }, indoor: null, pihole: null },
+    config: { place: { lat: null, lon: null, fahrenheit: null }, indoor: null, pihole: null },
     values: { 'weather.place': '1.5, 2.5', 'weather.unit': 'c' },
   }, async ({ st }) => {
     ok(st.meteo.length === 1 && /latitude=1\.5&/.test(st.meteo[0]) && st.meteo[0].indexOf('fahrenheit') === -1, 'the dashboard\'s place in Celsius: ' + st.meteo[0]);
   });
 
   await run('A config.js copied from the old example doesn\'t hide the dashboard\'s unit', {
+    // The old config.example.js's exact shape, plainHttp included: it's ignored now.
     config: { place: { lat: null, lon: null, fahrenheit: true, plainHttp: false } },
     values: { 'weather.place': '1.5, 2.5', 'weather.unit': 'c' },
   }, async ({ st, wx }) => {
