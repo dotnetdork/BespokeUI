@@ -17,6 +17,9 @@ window.BESPOKE = {
   // null leaves it to the dashboard, and without one there that corner widget is left out.
   indoor: null,
   pihole: null,
+  // The helper's key, if you gave it one (docs/HELPER.md): 44 characters, the same on both.
+  // With it, only answers sealed with it are taken. Set it here only, never on the dashboard.
+  helperKey: null,
 
   // What an HDMI port left on Automatic shows when its name gives no clue: { port: device }.
   // Devices: ps4, ps5, xbox, switch, switch2, firetv, appletv, roku, googletv, pc, mac,

@@ -1,0 +1,16 @@
+# What the helper's tests need beyond Python itself: PyNaCl, for test_sealed.py (the helper
+# uses it only with a key; on the Pi it comes from Debian's python3-nacl). Pinned to exact
+# files by their SHA-256, so a changed upload fails the install. Install with:
+#   pip install --require-hashes --only-binary :all: -r tests/helper/requirements.txt
+# The hashes cover the Linux x86_64 wheels CI's Python 3.9, 3.11 and 3.13 pick. PyNaCl 1.6.2
+# has the fix for CVE-2025-69277.
+pynacl==1.6.2 \
+    --hash=sha256:22de65bb9010a725b0dac248f353bb072969c94fa8d6b1f34b87d7953cf7bbe4 \
+    --hash=sha256:8a66d6fb6ae7661c58995f9c6435bda2b1e68b54b598a6a10247bfcdadac996c \
+    --hash=sha256:c8a231e36ec2cab018c4ad4358c386e36eede0319a0c41fed24f840b1dac59f6
+cffi==2.0.0 \
+    --hash=sha256:61d028e90346df14fedc3d1e5441df818d095f3b87d286825dfcbd6459b7ef63 \
+    --hash=sha256:8941aaadaf67246224cee8c3803777eed332a19d909b47e29c9842ef1e79ac26 \
+    --hash=sha256:c8d3b5532fc71b7a77c09192b4a5a200ea992702734a2e9279a37f2478236f26
+pycparser==2.23 \
+    --hash=sha256:e5c6e8d3fbad53479cab09ac03729e0a9faf2bee3db8208a550daf5af81a5934

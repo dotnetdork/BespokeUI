@@ -29,6 +29,7 @@ BespokeUI exists because of these projects and the people behind them.
 | [Material Symbols](https://fonts.google.com/icons) | Interface icons | Apache 2.0 ([notice](launcher/logos/LICENSE-material-symbols.txt)) |
 | [Material Design Icons](https://pictogrammers.com/library/mdi/) | Interface icons | Apache 2.0 ([notice](launcher/logos/LICENSE-material-design-icons.txt)) |
 | [Simple Icons](https://simpleicons.org/) | Brand logos on device tiles | CC0 |
+| [TweetNaCl.js](https://github.com/dchest/tweetnacl-js) 1.0.3 by Dmitry Chestnykh and Devi Mandiri | Opening the Pi helper's sealed answers (only with `helperKey` set) | Unlicense, public domain ([notice](launcher/vendor/tweetnacl/LICENSE.txt)) |
 | [VCSL](https://github.com/sgossner/VCSL) (Versilian Community Sample Library) | Harp, timpani, glockenspiel, tom and cymbal in the Superheroes music | CC0 |
 
 Lightkeeper's logo pictures are themselves renders from Wikimedia Commons in the public
@@ -39,6 +40,9 @@ domain.
 - **[Pi-hole](https://pi-hole.net/)**: the helper reads its stats through Pi-hole's own API.
 - **[matter.js](https://github.com/matter-js/matter.js)** (Apache 2.0), through its
   `matter-server` package, talks to the Nest over Matter on the local network.
+- **[PyNaCl](https://github.com/pyca/pynacl)** (Apache 2.0), from the Python Cryptographic
+  Authority, with [libsodium](https://libsodium.org/) (ISC) under it, seals the helper's
+  answers when it has a key.
 
 ## Trademarks
 
