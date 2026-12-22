@@ -44,6 +44,15 @@ runs on, webOS 2 to 11, but webOS 2 is best effort: no one has tried it there ye
 | [Working on it](docs/DEVELOPING.md) | Previewing on your computer, the old-browser rules |
 | [Credits](CREDITS.md) | Everything this is built on, with licenses |
 
+## Tested TVs
+
+From owners' reports in [Does BespokeUI work on your TV?](https://github.com/dotnetdork/BespokeUI/discussions/59).
+Yours not listed? A reply there adds it.
+
+| TV | webOS | Browser | Glasshouse | BespokeUI | Result |
+|---|---|---|---|---|---|
+| LG 60UJ7700 (2017) | 3.9 | Chrome 38 | 0.189 | 0.1.1 (before release) | Works |
+
 ## Built on other people's work
 
 This sits on top of a lot of other people's work. throwaway96's
