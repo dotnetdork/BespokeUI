@@ -48,9 +48,11 @@ The controls under the preview:
   the pointer showing). Glasshouse's wheel setting, left and right or up and down.
 - **TV:** cover the launcher the way an app does, change the app list, fill the System row,
   and have Glasshouse close the launcher behind an app, after 2 minutes as webOS 2 to 6 do
-  or after 10 seconds to try it quickly; Home then starts it cold, from what it saved. Next
-  to these, what the launcher itself has been told: Glasshouse tells it at each heartbeat,
-  every 5 seconds, so it can lag behind.
+  or after 10 seconds to try it quickly; Home then starts it cold, from what it saved. Load
+  ahead starts it again in the background behind an app, as Glasshouse 0.188 and later do
+  on webOS 2 to 6: it waits unseen, with no music or picture, until Home. Next to these,
+  what the launcher itself has been told: Glasshouse tells it at each heartbeat, every 5
+  seconds, so it can lag behind.
 - **Devices:** switch an input's device on or off.
 - **Weather:** Open-Meteo, Glasshouse's reading for a place in °F or in °C (its kit passes
   no unit), or none; fake the Nest and Pi-hole (heating, cooling, blocking off, not

@@ -392,6 +392,10 @@ class Handler(BaseHTTPRequestHandler):
             with open(os.path.join(LAUNCHER, 'index.html'), encoding='utf-8') as f:
                 html = f.read()
             tags = '<script src="/assets/home-kit.js"></script><script src="/dev/shim.js"></script>'
+            if q.get('preload', [''])[0] == '1':
+                # Loaded ahead (the preview's Load ahead): webOS's launch parameters say so,
+                # set before the kit and the launcher read them.
+                tags = '<script src="/dev/preload.js"></script>' + tags
             html = re.sub(r'(<head[^>]*>)', lambda m: m.group(1) + tags, html, count=1, flags=re.I)
             return self.send(200, html, 'text/html; charset=utf-8')
         if p.startswith('/home/launcher/'):
@@ -406,6 +410,9 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 block = STATE['weather'] != 'live'
             return self.send(200, SHIM % ('true' if block else 'false'), 'application/javascript; charset=utf-8')
+        if p == '/dev/preload.js':
+            # Not PalmSystem: the kit takes that for the TV and opens its wheel stream.
+            return self.send(200, 'window.webOSSystem = { launchParams: \'{"preload":true}\' };', 'application/javascript; charset=utf-8')
         if p == '/dev/state':
             with LOCK:
                 s = dict(STATE, opened=STATE['opened'][-20:])

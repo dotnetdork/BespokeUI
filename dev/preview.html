@@ -55,6 +55,7 @@
   </div>
   <div class="group"><b>TV</b>
     <button id="cover" title="Something covers the launcher, as an app or the screen saver does">Cover</button>
+    <button id="ahead" title="Glasshouse 0.188 and later, on webOS 2 to 6: Home is started in the background, behind the app on screen, so the next Home opens at once. It waits there unseen, with no music or picture, until Home">Load ahead</button>
     <button id="changed" title="An app installed or removed: Glasshouse tells the launcher to ask again">App list changed</button>
     <button id="fullsys" title="Add ten more LG apps, so the System row runs past the edge of the screen">Fill System row</button>
     <select id="close" title="On webOS 2 to 6 the launcher is its own app, and Glasshouse closes it once an app has covered it for 2 minutes. The next Home starts it cold, from its saved settings">
@@ -109,7 +110,7 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const frame = $('frame');
-let state = null, closed = false, note = null;
+let state = null, closed = false, note = null, ahead = false;
 
 // The page's size in CSS pixels, and its zoom: at 2x the page is still 1920×1080, but
 // drawn with two screen pixels to each (devicePixelRatio 2), as on a 4K TV.
@@ -132,7 +133,8 @@ frame.addEventListener('load', focusTv);
 const post = (body) => fetch('/dev/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 function reload() {
   if (closed) return;
-  frame.contentWindow.location.reload();
+  // Not loaded ahead again once Home has been pressed.
+  frame.src = ahead ? '/home/launcher/?preload=1' : '/home/launcher/';
 }
 // The page's own Glasshouse kit, while it's loaded.
 const kitOf = () => { try { return frame.contentWindow.Glasshouse || null; } catch (e) { return null; } };
@@ -141,6 +143,7 @@ const kitOf = () => { try { return frame.contentWindow.Glasshouse || null; } cat
 document.querySelectorAll('#bar button, #bar select').forEach((el) => el.addEventListener('click', () => setTimeout(focusTv, 0)));
 
 $('home').onclick = async () => {
+  ahead = false;
   await post({ covered: false });
   $('covered').classList.remove('on');
   if (closed) {
@@ -178,6 +181,13 @@ function later() { note = { text: 'Takes effect when Home starts the launcher ag
 $('close').onchange = async (e) => { await post({ close: e.target.value }); closed ? later() : reload(); };
 $('kit').onchange = async (e) => { await post({ kit: e.target.value }); closed ? later() : reload(); };
 $('size').onchange = (e) => { size = SIZES[e.target.value]; fit(); };
+// Loaded ahead: started again in the background with launch parameters that say so, behind an app.
+$('ahead').onclick = async () => {
+  await post({ covered: true });
+  closed = false; ahead = true;
+  frame.src = '/home/launcher/?preload=1';
+  poll();
+};
 $('cover').onclick = async () => { await post({ covered: !(state && state.covered) }); poll(); };
 $('changed').onclick = () => post({ changed: true });
 $('fullsys').onclick = async () => { await post({ fullSystem: !(state && state.fullSystem) }); await poll(); reload(); };
@@ -228,7 +238,10 @@ async function poll() {
   $('log').textContent = note && Date.now() < note.until ? note.text : last ? `Opened ${last.kind} ${last.id || ''} at ${last.at}` : '';
   $('coveredText').textContent = last && state.covered ? `${last.kind === 'input' ? 'Input' : 'App'} “${last.id}” is open (pretend)` : 'Something covers the launcher';
   $('covered').classList.toggle('on', state.covered || closed);
+  // Uncovered (Cover, or the app closed): seen, so no longer loaded ahead.
+  if (!state.covered) ahead = false;
   if (closed) $('coveredText').textContent = 'Glasshouse closed the launcher behind the app';
+  else if (ahead && state.covered) $('coveredText').textContent = 'Home loaded ahead, behind an app: not seen yet';
   $('coveredHint').textContent = closed ? 'Press Home (below) to start it again, cold' : 'Press Home (below) to come back to the launcher';
   const g = kitOf();
   $('sees').textContent = closed ? 'Launcher: closed' : g && g.isCovered ? `Launcher: ${g.isCovered() ? 'covered' : 'not covered'} (kit ${g.version})` : '';

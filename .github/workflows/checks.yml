@@ -65,7 +65,7 @@ jobs:
   launcher:
     name: Launcher tests
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: tests/launcher
@@ -77,4 +77,11 @@ jobs:
       - run: npm ci
       # Headless Chromium only, the browser the tests drive.
       - run: npx playwright install --with-deps --only-shell chromium
-      - run: npm test
+      # The oldest Glasshouse supported, then the latest: one job, so the required check keeps its name.
+      - name: On Glasshouse 0.175
+        run: npm test
+      - name: On Glasshouse 0.189
+        if: ${{ !cancelled() }}
+        run: npm test
+        env:
+          KIT: '0.189'
