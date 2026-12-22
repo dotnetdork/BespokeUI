@@ -36,10 +36,10 @@ at `http://localhost:8765/` (or `127.0.0.1`) in a current browser. Requests from
 site's page, from another port, or from a browser too old to say where a request came from
 are refused with a 403.
 
-The preview shows the launcher at TV size with Glasshouse's own `home-kit.js`: 0.183's
-(kit API 6) unless you choose 0.178's (API 4) or 0.175's (API 3), or the TV's own once
-`dev/snapshot.py` has copied it (`--kit` sets which it starts with). The kits are fetched from Glasshouse's GitHub releases
-once and checked against a SHA-256 sum. Opening a tile only logs it. Settings save to
+The preview shows the launcher at TV size with Glasshouse's own `home-kit.js`: 0.189's
+(kit API 7) unless you choose 0.183's (API 6), 0.178's (API 4) or 0.175's (API 3), or the
+TV's own once `dev/snapshot.py` has copied it (`--kit` sets which it starts with). The kits
+are fetched from Glasshouse's GitHub releases once and checked against a SHA-256 sum. Opening a tile only logs it. Settings save to
 `dev/snapshot/store.json`. Arrows move, Enter is OK, and Backspace or Esc is Back.
 
 The controls under the preview:

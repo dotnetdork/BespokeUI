@@ -713,7 +713,15 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   var bgFront = 0, bgCount = 0, bgOutTimer = null, bgTimer = null, bgDue = false, isCovered = false, bgLast = null, bgReq = 0;
   // An app is in front: it covers the page (Glasshouse's onCovered, where the launcher keeps
   // running behind apps) or hides it (document.hidden, on webOS 7 and later). See awayChanged.
-  function away() { return isCovered || document.hidden; }
+  // unseen: Glasshouse loaded the page ahead (0.188 and later, where Home is an app of its
+  // own) so the next Home press opens it at once. It starts behind whatever is on screen and
+  // may wait there for hours, so until it's first seen it counts as away (see seen()).
+  var unseen = loadedAhead();
+  function loadedAhead() {
+    var sys = window.PalmSystem || window.webOSSystem;
+    try { return JSON.parse((sys && sys.launchParams) || '{}').preload === true; } catch (e) { return false; }
+  }
+  function away() { return isCovered || document.hidden || unseen; }
   function css(el, prop, v) { el.style['webkit' + prop.charAt(0).toUpperCase() + prop.slice(1)] = v; el.style[prop] = v; }
   function theme() {
     var i;
@@ -756,6 +764,8 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   // A new picture from the theme: the next one this round, or the day's own. Once a day
   // goes through all the theme's pictures in a fixed order with the heroes spread out.
   function background() {
+    // Not seen yet (a theme changed on the dashboard, say): seen() picks it, from the new theme.
+    if (bgWait) return;
     var t = theme();
     bgSchedule();
     if (!t || !t.pictures || !t.pictures.length) { clearPicture(); return; }
@@ -795,7 +805,8 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
       G.storage.get('backgroundsLeft', function (err2, left) {
         var deck = null;
         try { deck = err2 || !left ? null : JSON.parse(left); } catch (e) { deck = null; }
-        var keep = note && typeof note.bg === 'string' && note.bg === last ? note.bg : null;
+        // Checked again now: a page loaded ahead picks its picture only when first seen.
+        var keep = note && typeof note.bg === 'string' && note.bg === last && new Date().getTime() - note.at < RESUME_MS ? note.bg : null;
         if (note) note.bg = null;
         pick(err ? null : last, deck, err ? null : keep);
       });
@@ -3198,7 +3209,7 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     if (now === wasAway) return;
     wasAway = now;
     if (now) { leftAt = new Date().getTime(); keepPlace(); halt(); musicStop(document.hidden ? .5 : 1.5, AWAY_HOLD); leaveSettings(); flushPrefs(); saveNote(); saveErrors(); clearTimeout(idleTimer); }
-    else { leftAt = 0; shown = true; start(); load(); wake(); musicStart(prefs.musicWait); }
+    else { leftAt = 0; shown = true; seen(); start(); load(); wake(); musicStart(prefs.musicWait); }
   }
 
   // ---- Picking up where it left off ----
@@ -3264,10 +3275,30 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   // up): the clock and corner are brought up to date from what's known, so a quick look
   // during a movie shows the right time, and the clock keeps turning over meanwhile.
   function peek() { tickClock(); showIndoor(); showPihole(); }
+  // First seen (Home pressed, no longer hidden, or no longer covered): a page that started
+  // loaded ahead, hidden or covered picks its picture now, so it isn't one chosen hours
+  // before, and the round and the note move on only for a picture that was shown. Nothing
+  // is loaded for it meanwhile.
+  var bgWait = false;
+  function seen() {
+    unseen = false;
+    if (bgWait) { bgWait = false; background(); }
+  }
   document.addEventListener('visibilitychange', function () {
     log('event', document.hidden ? 'hidden' : 'shown');
-    if (document.hidden) clearTimeout(clockTimer); else peek();
+    if (document.hidden) clearTimeout(clockTimer); else { seen(); peek(); }
     awayChanged();
+  });
+  // Glasshouse relaunches the page to show it, or (with preload) only to load it ahead:
+  // that one isn't a Home press (see G.onHome below, which this runs before).
+  var relaunchAhead = false;
+  document.addEventListener('webOSRelaunch', function (e) {
+    relaunchAhead = !!(e && e.detail && e.detail.preload);
+    // onHome, called by this same event, reads it; cleared after, should it not be called.
+    if (relaunchAhead) setTimeout(function () { relaunchAhead = false; }, 0);
+    if (relaunchAhead || !unseen) return;
+    log('event', 'first seen (loaded ahead)');
+    seen(); awayChanged();
   });
 
   window.addEventListener('resize', function () { for (var i = 0; i < rows.length; i++) placeRow(rows[i], true); placeColumn(true); });
@@ -3277,10 +3308,12 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
   if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', remeasure);
   window.addEventListener('load', function () { setTimeout(remeasure, 600); });
 
+  var begun = false;
   function begin() {
+    begun = true;
     drawGear();
     bgMotion();
-    background();
+    if (away()) bgWait = true; else background();
     start();
     showIndoor(); showPihole();
     shown = !away();
@@ -3360,6 +3393,11 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     // asked again only once a second.
     var lastHome = 0;
     G.onHome(function () {
+      // Only the relaunch it came with: the next one says again.
+      var ahead = relaunchAhead;
+      relaunchAhead = false;
+      if (ahead) return;
+      seen();
       var now = new Date().getTime();
       log('event', 'Home');
       peek(); wake(); musicStart(prefs.musicWait); leaveSettings();
@@ -3370,8 +3408,16 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     G.onChanged(load);
     G.onCovered(function (covered) {
       if (covered !== isCovered) log('event', covered ? 'covered by an app' : 'uncovered');
-      isCovered = covered; awayChanged();
+      isCovered = covered;
+      // Glasshouse says uncovered once Home is the app in front: a page loaded ahead behind
+      // an app is seen when that app closes, with no Home press to say so.
+      if (!covered) seen();
+      awayChanged();
     });
+    // The first heartbeat can answer while the packs and config.js still load, before the
+    // line above: onCovered then never fires, as later ones say the same. So it's asked
+    // here too. A start still waiting on storage goes by it; one already made takes it in.
+    if (G.isCovered && G.isCovered()) { log('event', 'covered by an app'); isCovered = true; if (begun) awayChanged(); }
   }
 })();
 </script>
