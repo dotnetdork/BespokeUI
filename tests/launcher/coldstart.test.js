@@ -16,8 +16,11 @@ const PACK = "(window.THEMES = window.THEMES || []).push({ id: 'testpack', name:
 module.exports = async (base, { scenario, ok }) => {
   // values: what Glasshouse's storage holds at start. net: 'fail' (every outside request
   // fails) or 'ok' (Open-Meteo and the helper answer).
-  function run(name, values, net, body, init) {
-    const st = { net, seen: { meteo: 0, nest: 0, pi: 0, intro: 0, loop: 0, glass: 0 }, pictures: [], saved: [] };
+  function run(name, values, net, body, init, covered) {
+    const st = { net, seen: { meteo: 0, nest: 0, pi: 0, intro: 0, loop: 0, glass: 0 }, pictures: [], saved: [], covered: covered === undefined ? null : covered };
+    // st.covered true or false: Glasshouse's heartbeat says so, and storage answers only after
+    // the first one, so the launcher knows before it starts. null: the preview's own.
+    let beaten, beat = new Promise((r) => { beaten = r; });
     return scenario(name, base, {
       time: new Date(START).toISOString(),
       args: ['--autoplay-policy=no-user-gesture-required'],
@@ -38,8 +41,13 @@ module.exports = async (base, { scenario, ok }) => {
           return true;
         }
         if (u.hostname !== 'localhost') return false;
+        if (u.pathname === '/api/home/beat' && st.covered !== null) {
+          await json({ ok: true, launcher: 'own', build: 'dev', covered: st.covered, saver: false, standalone: false, enabled: true, layoutVersion: 1 });
+          beaten();
+          return true;
+        }
         if (u.pathname === '/api/home/store') {
-          if (route.request().method() === 'GET') await json({ ok: true, launcher: 'own', values });
+          if (route.request().method() === 'GET') { if (st.covered !== null) await beat; await json({ ok: true, launcher: 'own', values }); }
           else { st.saved.push(JSON.parse(route.request().postData())); await json({ ok: true }); }
           return true;
         }
@@ -140,10 +148,64 @@ module.exports = async (base, { scenario, ok }) => {
   await run('Opened behind an app: the note it started from is kept', {
     prefs: PREFS, lastBackground: 'three', backgroundsLeft: DECK,
     resume: note(3 * MIN, { music: { files: 'music/superheroes/', pos: 5, at: START - 3 * MIN } }),
-  }, 'ok', async ({ later, notes }) => {
+  }, 'ok', async ({ st, later, notes, hide }) => {
     await later(4000);
     ok(notes().length === 0, 'nothing saved before it has been in front (' + notes().length + ')');
+    ok(st.pictures.length === 0, 'no picture loaded while hidden: ' + st.pictures.join(','));
+    await hide(false);
+    await later(1000);
+    ok(st.pictures[0] === 'three', 'shown, it loads the picture from before: ' + st.pictures.join(','));
   }, () => Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }));
+
+  await run('Started behind an app: no music or picture until the app is gone', {
+    prefs: PREFS, lastBackground: 'three', backgroundsLeft: DECK,
+  }, 'ok', async ({ st, later }) => {
+    await later(6000);
+    ok(st.pictures.length === 0, 'no picture loaded while covered: ' + st.pictures.join(','));
+    ok(st.seen.intro + st.seen.loop === 0, 'and no music (intro ' + st.seen.intro + ', loop ' + st.seen.loop + ')');
+    st.covered = false;
+    await later(6000);
+    ok(st.pictures.length === 1, 'uncovered: one picture loads: ' + st.pictures.join(','));
+  }, null, true);
+
+  // Glasshouse 0.188 and later load the page ahead where Home is an app of its own (webOS 2
+  // to 6): launched with { preload: true }, behind whatever is on screen, until Home is
+  // pressed, which may be hours later.
+  const AHEAD = () => { window.webOSSystem = { launchParams: JSON.stringify({ preload: true }) }; };
+  const relaunch = (page, detail) => page.evaluate((d) => document.dispatchEvent(new CustomEvent('webOSRelaunch', { detail: d })), detail || {});
+  const saved = (key) => (st) => st.saved.filter((s) => s.key === key).length;
+
+  await run('Loaded ahead: nothing starts until Home, then the picture and music from before', {
+    prefs: PREFS, lastBackground: 'three', backgroundsLeft: DECK,
+    resume: note(3 * MIN, { music: { files: 'music/superheroes/', pos: 5, at: START - 3 * MIN } }),
+  }, 'ok', async ({ page, st, later, notes, until }) => {
+    await later(6000);
+    ok(st.pictures.length === 0, 'no picture loaded while unseen: ' + st.pictures.join(','));
+    ok(st.seen.intro === 0 && st.seen.loop === 0, 'no music while unseen (intro ' + st.seen.intro + ', loop ' + st.seen.loop + ')');
+    ok(notes().length === 0 && saved('backgroundsLeft')(st) === 0, 'neither the note nor the round saved');
+    await relaunch(page, { preload: true });
+    await later(6000);
+    ok(st.pictures.length === 0 && st.seen.intro + st.seen.loop === 0, 'loaded ahead again: still nothing starts');
+    await relaunch(page);
+    await later(4000);
+    await until(() => st.seen.loop > 0);
+    ok(st.pictures[0] === 'three', 'Home pressed within 10 minutes of leaving: the picture from before: ' + st.pictures.join(','));
+    ok(st.seen.loop === 1 && st.seen.intro === 0, 'and the music carries on (loop ' + st.seen.loop + ', intro ' + st.seen.intro + ')');
+  }, AHEAD);
+
+  await run('Loaded ahead and first seen an hour later: a new picture and the intro', {
+    prefs: PREFS, lastBackground: 'three', backgroundsLeft: DECK,
+    resume: note(3 * MIN, { music: { files: 'music/superheroes/', pos: 5, at: START - 3 * MIN } }),
+  }, 'ok', async ({ page, st, later, until }) => {
+    await later(60 * MIN);
+    ok(st.pictures.length === 0, 'an hour unseen: no picture loaded: ' + st.pictures.join(','));
+    await relaunch(page);
+    await later(4000);
+    await until(() => st.seen.intro > 0);
+    ok(st.pictures[0] === 'four', 'the next picture in the round, not the one from before: ' + st.pictures.join(','));
+    ok(st.seen.intro === 1, 'the music starts with its intro (' + st.seen.intro + ')');
+    ok(saved('backgroundsLeft')(st) === 1, 'the round saved once, for the picture shown (' + saved('backgroundsLeft')(st) + ')');
+  }, AHEAD);
 
   await run('After 10 minutes: a new picture and the intro', {
     prefs: PREFS, lastBackground: 'three', backgroundsLeft: DECK,

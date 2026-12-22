@@ -6,7 +6,7 @@
     py dev/serve.py --kit 0.175     start with an older Glasshouse's kit (or tv: the TV's own)
 
 The launcher page gets Glasshouse's own home-kit.js first in its <head>, as on
-the TV (Glasshouse 0.183's unless --kit or the preview chooses another), and
+the TV (Glasshouse 0.189's unless --kit or the preview chooses another), and
 this server answers the requests home-kit.js makes (/api/home/...)
 from dev/snapshot/, which dev/snapshot.py copies from the TV. Nothing here
 talks to the TV: opening a tile only logs it. Without a snapshot it uses a
@@ -34,10 +34,13 @@ STORE = os.path.join(SNAP, 'store.json')          # the working copy the launche
 STORE_TV = os.path.join(SNAP, 'store.tv.json')    # as copied from the TV, for Reset
 KIT_TV = os.path.join(SNAP, 'home-kit.js')     # the TV's own, as dev/snapshot.py copies it
 # Glasshouse's home-kit.js from its releases (MIT licence, github.com/rorygallagher2024/glasshouse),
-# fetched once into dev/snapshot/kits/ and checked against these SHA-256 sums. 0.183 is the
-# latest (kit API 6: onBeat, IPTV, launcher settings); 0.178 the first with onWheel (API 4);
-# 0.175 the one before it (API 3), for the older path.
+# fetched once into dev/snapshot/kits/ and checked against these SHA-256 sums. 0.189 is the
+# latest (kit API 7: setHidden and setOrder, and a page loaded ahead isn't closed behind an
+# app until it has been shown); 0.183 the first with onBeat, IPTV and launcher settings
+# (API 6); 0.178 the first with onWheel (API 4); 0.175 the one before it (API 3), for the
+# older path.
 KITS = {
+    '0.189': ('v0.189.0', '63eae275b1c170c1f61a101afbfce26b5f8981f5894a67a654c9aeafc6a1d556'),
     '0.183': ('v0.183.0', 'e96dca8b6116a3978f5714ab5dae37ee0a242e4aa295ee7067ff7fc4c71a1a12'),
     '0.178': ('v0.178.0', 'b5da33bc309bb98083ff56311775a0fa160aeb62d333a783a84276508a10bda0'),
     '0.175': ('v0.175.0', '6958329ce192c1a3dfdaf0968d396bb1a44fa63a31be8a0a4117c180d2b8d40d'),
@@ -102,7 +105,7 @@ STATE = {
     'pihole': 'live',       # live (the real helper on the Pi) | on | off (blocking turned off) | none (not answering)
     'opened': [],           # what the launcher asked to open, newest last
     'fullSystem': False,    # add MORE_SYSTEM to the app list
-    'kit': '0.183',         # which home-kit.js: a key of KITS, or 'tv' for dev/snapshot's (set by --kit)
+    'kit': '0.189',         # which home-kit.js: a key of KITS, or 'tv' for dev/snapshot's (set by --kit)
     'wheelDirection': 'horizontal',  # the dashboard's Magic Remote wheel: horizontal | vertical
     'close': 'off',         # Glasshouse closing the page while covered: off | 120 (2 minutes) | 10 (seconds)
     'settingsAt': 0,        # raised by a dashboard save (/dev/state settings), which kit 5's storage.onChange sees
@@ -561,7 +564,7 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--port', type=int, default=8765)
-    ap.add_argument('--kit', choices=sorted(KITS) + ['tv'], default='0.183',
+    ap.add_argument('--kit', choices=sorted(KITS) + ['tv'], default='0.189',
                     help="which Glasshouse home-kit.js to start with (tv: dev/snapshot's, from the TV)")
     args = ap.parse_args()
     if args.kit == 'tv' and not tv_kit():
