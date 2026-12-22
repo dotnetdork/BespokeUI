@@ -1629,9 +1629,14 @@ body.paneled #gear { -webkit-transform-origin: 100% 50%; transform-origin: 100% 
     x.send();
   }
 
+  var glassAsk = 0;
   function fromGlasshouse() {
     if (!G || !G.weather) return;
+    var mine = ++glassAsk;
     G.weather(function (err, w) {
+      // A slow answer mustn't cover a newer one: only the last asked counts (the place may
+      // have changed since), and not once Open-Meteo's reading has come in, asked alongside.
+      if (mine !== glassAsk || HAS_PLACE && meteo && new Date().getTime() - meteoAt < METEO_OLD) return;
       if (err || !w || typeof w.temp !== 'number') {
         log('error', "weather: Glasshouse's " + (err ? 'failed: ' + errText(err) : 'had no temperature'));
         showWeather(null, null); return;
